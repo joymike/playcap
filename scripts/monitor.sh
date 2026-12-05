@@ -197,24 +197,24 @@ else
   limit_sec=$(( weekday_limit_min * 60 + bonus ))
 fi
 
-# remaining = min(remaining by limit, remaining until curfew end)
 remain=$(( limit_sec - used ))
-remain_curfew=$(( (end_min - now_min) * 60 ))
-[ "$remain_curfew" -lt "$remain" ] && remain=$remain_curfew
-
 notice=""
 if [ "$remain" -le 0 ]; then
   ended=daily-limit
   kill_targets
   notice=timeup
-elif [ "$active" = 1 ]; then
+else
+  remain_curfew=$(( (end_min - now_min) * 60 ))
+  if [ "$active" = 0 ] || [ "$remain_curfew" -lt "$remain" ]; then
+    remain=$remain_curfew
+  fi
   if [ "$remain" -le 60 ]; then
     if [ "$warned" -lt 3 ]; then notice=min1; warned=3; fi
   elif [ "$remain" -le 300 ]; then
     if [ "$warned" -lt 2 ]; then notice=min5; warned=2; fi
   elif [ "$remain" -le 600 ]; then
     if [ "$warned" -lt 1 ]; then notice=min10; warned=1; fi
-  else
+  elif [ "$active" = 1 ]; then
     warned=0   # remaining went back up (e.g. bonus added) -> reset warning stage
   fi
 fi

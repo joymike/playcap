@@ -394,6 +394,36 @@ check "curfew kills a game even when old input prevents charging" \
      tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=0 rule=input-idle ended=curfew$'; echo $?)"
 stop_all
 
+echo "=== Test 18: curfew warnings for a background game ==="
+write_config
+sed -i '' 's/^allowed_end=.*/allowed_end=21:00/' "$PLAYCAP_DIR/config"
+printf 'date=%s\nused=7170\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_SESSION="$$|unknown|yes|no|Browser"
+TEST_HID_IDLE_NS=1000000000
+background_tick() (
+  local hour="$1" minute="$2"
+  date() {
+    case "$1" in
+      +%H) echo "$TEST_HOUR" ;;
+      +%M) echo "$TEST_MINUTE" ;;
+      *) command date "$@" ;;
+    esac
+  }
+  export -f date
+  TEST_HOUR="$hour" TEST_MINUTE="$minute" bash "$MON"
+)
+background_tick 20 45
+check "background game gets no countdown for 30 seconds of unspent daily time" \
+  "$([ "$(get_state warned)" = "0" ]; echo $?)"
+for band in 50:1 55:2 59:3; do
+  background_tick 20 "${band%:*}"
+  check "background game reaches curfew warning stage ${band#*:} at 20:${band%:*} without charging" \
+    "$([ "$(get_state warned)" = "${band#*:}" ] && [ "$(get_state used)" = "7170" ] &&
+       kill -0 "$RB_PID" 2>/dev/null; echo $?)"
+done
+stop_all
+
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
 [ "$fail" = "0" ]
