@@ -71,6 +71,8 @@ start_active RobloxPlayer; RB_PID=$LAST_PID
 bash "$MON"; bash "$MON"; bash "$MON"
 used=$(get_state used)
 check "3 ticks -> used=90 (got: $used)" "$([ "$used" = "90" ]; echo $?)"
+check "3 charged tick entries include process, front app and input fields" \
+  "$([ "$(grep -Ec "event=tick matched=RobloxPlayer:$RB_PID front_app=.+ last_input=.+ charged_sec=30 rule=cpu ended=none$" "$PLAYCAP_DIR/play.log")" = "3" ]; echo $?)"
 kill -0 "$RB_PID" 2>/dev/null
 check "process survives under the limit" "$?"
 
@@ -79,6 +81,8 @@ stop_all
 bash "$MON"
 used=$(get_state used)
 check "used stays 90 (got: $used)" "$([ "$used" = "90" ]; echo $?)"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'event=tick matched=none .*charged_sec=0 rule=not-running ended=none$'
+check "stopped tick is logged without a charge" "$?"
 
 echo "=== Test 3: killed when over the limit ==="
 start_active RobloxPlayer; RB_PID=$LAST_PID
@@ -113,6 +117,10 @@ bash "$MON"
 sleep 0.5
 kill -0 "$RB_PID" 2>/dev/null
 check "killed outside curfew window" "$([ "$?" != "0" ]; echo $?)"
+grep -q 'event=play-ended reason=curfew allowed=00:00-00:01$' "$PLAYCAP_DIR/play.log"
+check "curfew enforcement is logged separately" "$?"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=30 rule=cpu ended=curfew$"
+check "curfew tick records both the charge and the reason play ended" "$?"
 stop_all
 
 echo "=== Test 6: daily reset + history log ==="
@@ -176,6 +184,8 @@ kill -0 "$TRAY_PID" 2>/dev/null
 alive=$?
 check "idle process: not counted, stays alive (used=$used, alive=$alive)" \
   "$([ "$used" = "0" ] && [ "$alive" = "0" ]; echo $?)"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$TRAY_PID .*charged_sec=0 rule=idle-skip ended=none$"
+check "idle tray tick is logged without a charge" "$?"
 # Even over the limit an idle process is left alone (prevents kill/notify spam
 # when the tray process would respawn all evening)
 printf 'date=%s\nused=99999\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
@@ -214,6 +224,14 @@ b=$(get_state bonus)
 check "add-bonus 30 -> bonus=1800 (got: $b)" "$([ "$b" = "1800" ]; echo $?)"
 bash "$CTL" set-weekday abc 2>/dev/null
 check "set-weekday rejects non-numeric" "$([ "$?" != "0" ]; echo $?)"
+
+echo "=== Test 11: play log rotation ==="
+dd if=/dev/zero of="$PLAYCAP_DIR/play.log" bs=1048576 count=2 2>/dev/null
+bash "$MON"
+check "rotated log keeps one previous file and starts a private new log" \
+  "$([ "$(stat -f %z "$PLAYCAP_DIR/play.log.1")" = "2097152" ] &&
+     [ "$(stat -f %Lp "$PLAYCAP_DIR/play.log")" = "600" ] &&
+     [ "$(wc -l < "$PLAYCAP_DIR/play.log" | tr -d ' ')" = "1" ]; echo $?)"
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="

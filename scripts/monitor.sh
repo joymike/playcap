@@ -10,9 +10,37 @@ APP_DIR="${PLAYCAP_DIR:-/Library/Application Support/PlayCap}"
 CONFIG="$APP_DIR/config"
 STATE="$APP_DIR/state"
 USAGE_LOG="$APP_DIR/usage.log"
+PLAY_LOG="$APP_DIR/play.log"
 TICK="${PLAYCAP_TICK:-30}"
 
 [ -r "$CONFIG" ] || exit 0
+
+sample_time=$(date +%s)
+tick_time=$(date -r "$sample_time" '+%Y-%m-%dT%H:%M:%S%z')
+matched=""
+front_app=""
+last_input=""
+charged_sec=0
+rule=not-configured
+ended=none
+
+write_play_log() (
+  umask 077
+  local size
+  size=$(stat -f %z "$PLAY_LOG" 2>/dev/null) || size=0
+  if [ "$size" -ge 2097152 ]; then
+    mv -f "$PLAY_LOG" "$PLAY_LOG.1" || return
+  fi
+  printf '%s %s\n' "$tick_time" "$1" >> "$PLAY_LOG"
+)
+
+log_tick() {
+  local fields
+  printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
+    "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
+  write_play_log "$fields"
+}
+trap log_tick EXIT
 
 # ---- load config (key=value) ----
 enabled=1
@@ -38,9 +66,33 @@ while IFS='=' read -r k v; do
   esac
 done < "$CONFIG"
 
-[ "$enabled" = "1" ] || exit 0
+if [ "$enabled" != "1" ]; then
+  rule=disabled
+  exit 0
+fi
 [ -n "$target_user" ] || exit 0
 uid=$(id -u "$target_user" 2>/dev/null) || exit 0
+
+console_command() {
+  if [ "$(id -u)" = "$uid" ]; then
+    "$@"
+  else
+    launchctl asuser "$uid" sudo -u "$target_user" "$@"
+  fi
+}
+
+if [ "$(stat -f %u /dev/console)" = "$uid" ]; then
+  front_asn=$(console_command /usr/bin/lsappinfo front 2>/dev/null) || front_asn=""
+  if [ -n "$front_asn" ]; then
+    front_app=$(console_command /usr/bin/lsappinfo info -only name "$front_asn" 2>/dev/null \
+      | sed -n 's/^"LSDisplayName"="\(.*\)"$/\1/p')
+  fi
+fi
+idle_sec=$(ioreg -r -k HIDIdleTime -d 1 2>/dev/null \
+  | awk '/"HIDIdleTime" = [0-9]+/ {printf "%.0f\n", int($NF / 1000000000); exit}')
+if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
+  last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
+fi
 
 # ---- load state ----
 today=$(date +%F)
@@ -82,6 +134,7 @@ collect_pids() {
     [ -n "$pat" ] || continue
     for pid in $(pgrep -U "$uid" -i "$pat" 2>/dev/null); do
       name=$(basename "$(ps -o comm= -p "$pid" 2>/dev/null)" 2>/dev/null)
+      [ -n "$name" ] || continue
       case "$name" in
         PlayCap*|playcap*) continue ;;
       esac
@@ -95,6 +148,7 @@ collect_pids() {
 
 pids=$(collect_pids)
 if [ -z "$pids" ]; then
+  rule=not-running
   save_state
   exit 0
 fi
@@ -105,14 +159,20 @@ fi
 # only counts when the matched processes show real CPU activity. Gameplay runs
 # at tens of percent CPU; the idle tray sits at ~0%.
 pidlist=$(echo "$pids" | tr '\n' ',' | sed 's/,$//')
+matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
+  {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
+   printf "%s%s:%s", sep, $0, pid; sep=","}')
 active=$(ps -o %cpu= -p "$pidlist" 2>/dev/null \
   | awk -v t="$cpu_threshold" '{s+=$1} END {print (s>=t ? 1 : 0)}')
 if [ "$active" != "1" ]; then
+  rule=idle-skip
   save_state
   exit 0
 fi
 
 used=$(( used + TICK ))
+charged_sec=$TICK
+rule=cpu
 
 # ---- language resolution (auto = target user's macOS locale) ----
 if [ "$lang" = "auto" ]; then
@@ -167,6 +227,8 @@ now_min=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
 start_min=$(hm_to_min "$allowed_start")
 end_min=$(hm_to_min "$allowed_end")
 if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
+  ended=curfew
+  write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
   notify curfew
   kill_targets
   save_state
@@ -187,6 +249,7 @@ remain_curfew=$(( (end_min - now_min) * 60 ))
 [ "$remain_curfew" -lt "$remain" ] && remain=$remain_curfew
 
 if [ "$remain" -le 0 ]; then
+  ended=daily-limit
   notify timeup
   kill_targets
 elif [ "$remain" -le 60 ]; then
