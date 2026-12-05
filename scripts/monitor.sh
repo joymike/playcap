@@ -74,18 +74,50 @@ fi
 uid=$(id -u "$target_user" 2>/dev/null) || exit 0
 
 console_command() {
-  if [ "$(id -u)" = "$uid" ]; then
-    "$@"
-  else
-    launchctl asuser "$uid" sudo -u "$target_user" "$@"
+  if [ "$(id -u)" != "$uid" ]; then
+    set -- launchctl asuser "$uid" sudo -n -u "$target_user" "$@"
   fi
+  # Only the supervisor writes to the tick's stdout, even if a descendant
+  # escapes the process group and keeps the probe's private pipe open.
+  /usr/bin/perl -e '
+    use POSIX qw(setpgid _exit);
+    pipe(my $in, my $out) or exit 1;
+    my $pid = fork();
+    defined($pid) or exit 1;
+    if (!$pid) {
+      defined(setpgid(0, 0)) or _exit(1);
+      close $in;
+      open(STDOUT, ">&", $out) or _exit(1);
+      close $out;
+      exec @ARGV or _exit(1);
+    }
+    close $out;
+    setpgid($pid, $pid);
+    sub abort_probe {
+      kill "KILL", -$pid, $pid;
+      _exit(1);
+    }
+    $SIG{ALRM} = \&abort_probe;
+    alarm 3;
+    my $result = "";
+    while (1) {
+      my $size = sysread($in, my $chunk, 4096);
+      abort_probe() unless defined($size);
+      last unless $size;
+      $result .= $chunk;
+      abort_probe() if length($result) > 16384;
+    }
+    waitpid($pid, 0) == $pid && $? == 0 or exit 1;
+    alarm 0;
+    print $result;
+  ' -- "$@" </dev/null
 }
 
 if [ "$(stat -f %u /dev/console)" = "$uid" ]; then
   front_asn=$(console_command /usr/bin/lsappinfo front 2>/dev/null) || front_asn=""
   if [ -n "$front_asn" ]; then
-    front_app=$(console_command /usr/bin/lsappinfo info -only name "$front_asn" 2>/dev/null \
-      | sed -n 's/^"LSDisplayName"="\(.*\)"$/\1/p')
+    front_info=$(console_command /usr/bin/lsappinfo info -only name "$front_asn" 2>/dev/null) || front_info=""
+    front_app=$(printf '%s\n' "$front_info" | sed -n 's/^"LSDisplayName"="\(.*\)"$/\1/p')
   fi
 fi
 idle_sec=$(ioreg -r -k HIDIdleTime -d 1 2>/dev/null \

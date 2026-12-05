@@ -233,6 +233,35 @@ check "rotated log keeps one previous file and starts a private new log" \
      [ "$(stat -f %Lp "$PLAYCAP_DIR/play.log")" = "600" ] &&
      [ "$(wc -l < "$PLAYCAP_DIR/play.log" | tr -d ' ')" = "1" ]; echo $?)"
 
+echo "=== Test 12: a stalled console probe cannot block enforcement ==="
+mkdir -p "$WORK/bin"
+printf '%s\n' '#!/bin/bash' \
+  'case "$8" in' \
+  '  front) printf "ASN:0x0-0x1:\n" ;;' \
+  '  info) touch "$PLAYCAP_DIR/probe-ran"; printf "\"LSDisplayName\"=\"Partial\"\n"; exec /bin/sleep 12 ;;' \
+  'esac' > "$WORK/bin/launchctl"
+chmod +x "$WORK/bin/launchctl"
+write_config
+printf 'date=%s\nused=7200\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+start_active RobloxPlayer; RB_PID=$LAST_PID
+SECONDS=0
+(
+  id() { if [ "$#" = 1 ] && [ "$1" = "-u" ]; then echo 0; else command id "$@"; fi; }
+  stat() {
+    if [ "${3:-}" = "/dev/console" ]; then command id -u; else command stat "$@"; fi
+  }
+  export -f id stat
+  PATH="$WORK/bin:$PATH" bash "$MON"
+)
+elapsed=$SECONDS
+check "hanging child-session diagnostic returns before the command's own sleep (elapsed: ${elapsed}s)" \
+  "$([ -e "$PLAYCAP_DIR/probe-ran" ] && [ "$elapsed" -lt 8 ]; echo $?)"
+check "timed-out diagnostic is unknown; the tick is charged and the limit enforced" \
+  "$(! kill -0 "$RB_PID" 2>/dev/null &&
+     [ "$(get_state used)" = "7230" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu ended=daily-limit$'; echo $?)"
+stop_all
+
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
 [ "$fail" = "0" ]
