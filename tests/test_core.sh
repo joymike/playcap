@@ -262,6 +262,33 @@ check "timed-out diagnostic is unknown; the tick is charged and the limit enforc
      tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu ended=daily-limit$'; echo $?)"
 stop_all
 
+echo "=== Test 13: uninstall log retention ==="
+UNINSTALL_DATA="$WORK/uninstall-data"
+mkdir -p "$UNINSTALL_DATA"
+touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log"
+run_uninstall() (
+  id() { echo 0; }
+  launchctl() { :; }
+  rm() {
+    local arg
+    for arg; do
+      case "$arg" in
+        '/Library/Application Support/PlayCap'*) command rm -rf -- "$UNINSTALL_DATA${arg#'/Library/Application Support/PlayCap'}" ;;
+      esac
+    done
+  }
+  export -f id launchctl rm
+  export UNINSTALL_DATA
+  bash "$REPO/scripts/uninstall.sh" "$@"
+)
+run_uninstall | grep -q 'Diagnostic logs removed; usage history kept'
+check "default uninstall reports diagnostic log cleanup and usage history retention" "$?"
+check "default uninstall removes both play logs and keeps usage history" \
+  "$([ ! -e "$UNINSTALL_DATA/play.log" ] && [ ! -e "$UNINSTALL_DATA/play.log.1" ] &&
+     [ -f "$UNINSTALL_DATA/usage.log" ]; echo $?)"
+run_uninstall --purge >/dev/null
+check "purge removes the entire support directory" "$([ ! -e "$UNINSTALL_DATA" ]; echo $?)"
+
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
 [ "$fail" = "0" ]
