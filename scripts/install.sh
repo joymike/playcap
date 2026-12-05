@@ -7,6 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="/Library/Application Support/PlayCap"
 LIBEXEC="/usr/local/libexec/playcap"
 PLIST_DST="/Library/LaunchDaemons/com.nabehiro.playcap.plist"
+REMOTE_PLIST_DST="/Library/LaunchDaemons/com.nabehiro.playcap.remote.plist"
 LABEL="com.nabehiro.playcap"
 
 # Legacy (pre-rename RobloxLimit) install locations, migrated automatically
@@ -28,10 +29,13 @@ find_src() { # $1=candidate1 $2=candidate2
 MONITOR_SRC=$(find_src "scripts/monitor.sh" "monitor.sh")
 CTL_SRC=$(find_src "scripts/ctl.sh" "ctl.sh")
 ACTIVITY_SRC=$(find_src "scripts/activity.sh" "activity.sh")
+REMOTE_SRC=$(find_src "scripts/remote_sync.pl" "remote_sync.pl")
 PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.plist" "com.nabehiro.playcap.plist")
+REMOTE_PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.remote.plist" "com.nabehiro.playcap.remote.plist")
 GUI_SRC=$(find_src "PlayCap.app" "gui/dist/PlayCap.app")
 
-if [ -z "$MONITOR_SRC" ] || [ -z "$CTL_SRC" ] || [ -z "$ACTIVITY_SRC" ] || [ -z "$PLIST_SRC" ]; then
+if [ -z "$MONITOR_SRC" ] || [ -z "$CTL_SRC" ] || [ -z "$ACTIVITY_SRC" ] || [ -z "$PLIST_SRC" ] ||
+   [ -z "$REMOTE_SRC" ] || [ -z "$REMOTE_PLIST_SRC" ]; then
   echo "Error: package files missing. Run this from the fully extracted PlayCap folder."
   echo "エラー: 必要ファイルが見つかりません。zip を丸ごと展開したフォルダで実行してください。"
   exit 1
@@ -84,6 +88,7 @@ mkdir -p "$APP_DIR" "$LIBEXEC" /usr/local/bin
 install -m 644 -o root -g wheel "$ACTIVITY_SRC" "$LIBEXEC/activity.sh"
 install -m 755 -o root -g wheel "$MONITOR_SRC" "$LIBEXEC/monitor.sh"
 install -m 755 -o root -g wheel "$CTL_SRC" "$LIBEXEC/ctl.sh"
+install -m 644 -o root -g wheel "$REMOTE_SRC" "$LIBEXEC/remote_sync.pl"
 ln -sf "$LIBEXEC/ctl.sh" /usr/local/bin/playcap
 
 # Config: keep existing settings on reinstall/update; migrate legacy config if found
@@ -129,6 +134,9 @@ fi
 install -m 644 -o root -g wheel "$PLIST_SRC" "$PLIST_DST"
 launchctl bootout system "$PLIST_DST" 2>/dev/null || true
 launchctl bootstrap system "$PLIST_DST"
+install -m 644 -o root -g wheel "$REMOTE_PLIST_SRC" "$REMOTE_PLIST_DST"
+launchctl bootout system "$REMOTE_PLIST_DST" 2>/dev/null || true
+launchctl bootstrap system "$REMOTE_PLIST_DST"
 
 echo ""
 echo "=== Install complete / インストール完了 ==="

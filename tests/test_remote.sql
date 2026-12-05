@@ -1,0 +1,131 @@
+-- psql -X -d <empty disposable database> -f tests/test_remote.sql
+\set ON_ERROR_STOP on
+create role anon nologin;
+create role authenticated nologin;
+create schema auth;
+create table auth.users (id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$
+  select current_setting('request.jwt.claim.sub', true)::uuid
+$$;
+grant usage on schema auth to authenticated;
+
+\ir ../remote/supabase.sql
+begin;
+insert into auth.users values
+  ('00000000-0000-0000-0000-000000000001'),
+  ('00000000-0000-0000-0000-000000000002');
+insert into public.devices values
+  ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000001',
+   'Test Mac', encode(extensions.digest(repeat('a',64),'sha256'),'hex')),
+  ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-000000000002',
+   'Other Mac', encode(extensions.digest(repeat('b',64),'sha256'),'hex'));
+
+set local role anon;
+do $$
+begin
+  begin
+    perform * from public.device_ticks;
+    raise exception 'anon can read ticks';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.device_fetch_commands(repeat('c',64));
+    raise exception 'wrong device secret was accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.playcap_device(repeat('a',64));
+    raise exception 'private auth helper is publicly callable';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+
+select public.device_push_ticks(repeat('a',64), '[
+  {"source_id":"1-1-0","sampled_at":"2026-04-02T11:01:00-07:00","local_day":"2026-04-02",
+   "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":60,"limit_sec":3600,"limit_off":false,"status":"playing"}]');
+select public.device_push_ticks(repeat('a',64), '[
+  {"source_id":"1-1-0","sampled_at":"2026-04-02T11:01:00-07:00","local_day":"2026-04-02",
+   "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":900,"limit_sec":3600,"limit_off":false,"status":"playing"},
+  {"source_id":"1-1-1","sampled_at":"2026-04-02T11:00:30-07:00","local_day":"2026-04-02",
+   "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":30,"limit_sec":3600,"limit_off":false,"status":"playing"}]');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000002';
+do $$
+begin
+  if (select count(id) from public.devices) <> 1 or exists (select from public.device_ticks)
+    or exists (select from public.daily_summaries) then raise exception 'cross-parent data leak'; end if;
+  begin
+    insert into public.commands (device_id,local_day,action,minutes)
+      values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
+    raise exception 'cross-parent command allowed';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000001';
+do $$
+begin
+  if (select count(*) from public.device_ticks) <> 2
+    or (select used_sec from public.daily_summaries) is distinct from 60
+    then raise exception 'tick deduplication or daily summary failed'; end if;
+  begin
+    perform secret_hash from public.devices;
+    raise exception 'parent can read secret hash';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.commands (device_id,local_day,action,minutes)
+      values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',900);
+    raise exception 'invalid amount allowed';
+  exception when check_violation then null; end;
+end;
+$$;
+
+insert into public.commands (device_id,local_day,action,minutes)
+  values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30) returning id \gset
+set local role anon;
+select public.device_ack_command(repeat('b',64), :'id', 'applied');
+do $$
+begin
+  if public.device_fetch_commands(repeat('a',64))->0->>'action' is distinct from 'bonus_minutes'
+    or public.device_fetch_commands(repeat('b',64)) <> '[]'::jsonb
+    then raise exception 'device isolation or command fetch failed'; end if;
+end;
+$$;
+select public.device_ack_command(repeat('a',64), :'id', 'applied');
+
+set local role authenticated;
+do $$
+begin
+  if (select result from public.commands) is distinct from 'applied' then raise exception 'missing receipt'; end if;
+  begin
+    update public.commands set result = 'invalid';
+    raise exception 'parent can forge command receipts';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+
+-- A later UTC sample can have an earlier local date after moving west.
+set local role anon;
+select public.device_push_ticks(repeat('a',64), '[
+  {"source_id":"1-1-2","sampled_at":"2026-04-03T00:05:00+02:00","local_day":"2026-04-03",
+   "utc_offset_min":120,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":30,"limit_sec":3600,"limit_off":false,"status":"playing"},
+  {"source_id":"1-1-3","sampled_at":"2026-04-02T15:10:00-07:00","local_day":"2026-04-02",
+   "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":90,"limit_sec":3600,"limit_off":false,"status":"playing"}]');
+set local role authenticated;
+insert into public.commands (device_id,local_day,action,minutes)
+  values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
+do $$
+begin
+  begin
+    insert into public.commands (device_id,local_day,action,minutes)
+      values ('00000000-0000-0000-0000-000000000101','2026-04-03','bonus_minutes',30);
+    raise exception 'old time zone date still accepts commands';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+rollback;
+\echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation and timezone rollback

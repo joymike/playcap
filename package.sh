@@ -9,10 +9,10 @@ PKG="dist/PlayCap"
 rm -rf dist
 mkdir -p "$PKG/scripts" "$PKG/daemon"
 
-cp scripts/monitor.sh scripts/ctl.sh scripts/activity.sh "$PKG/scripts/"
+cp scripts/monitor.sh scripts/ctl.sh scripts/activity.sh scripts/remote_sync.pl "$PKG/scripts/"
 cp scripts/install.sh scripts/uninstall.sh "$PKG/"
 cp installer/Install.command installer/Uninstall.command "$PKG/"
-cp daemon/com.nabehiro.playcap.plist "$PKG/daemon/"
+cp daemon/com.nabehiro.playcap*.plist "$PKG/daemon/"
 cp -R "gui/dist/PlayCap.app" "$PKG/"
 cp INSTALL.en.md INSTALL.ja.md "$PKG/"
 scripts/build_guides.sh "$PKG"

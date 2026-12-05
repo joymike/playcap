@@ -25,6 +25,23 @@ last_input=""
 charged_sec=0
 rule=not-configured
 ended=none
+status=disabled
+used=0
+limit_sec=0
+pairing=""
+if [ -r "$APP_DIR/remote.conf" ]; then
+  remote_url=""; remote_secret=""
+  while IFS='=' read -r k v; do
+    case "$k" in
+      url)           remote_url="$v" ;;
+      device_secret) remote_secret="$v" ;;
+    esac
+  done < "$APP_DIR/remote.conf"
+  if [ -n "$remote_url" ] && [ -n "$remote_secret" ]; then
+    pairing=$(printf '%s\n%s\n' "$remote_url" "$remote_secret" | /usr/bin/shasum -a 256)
+    pairing=${pairing%% *}
+  fi
+fi
 
 write_play_log() (
   umask 077
@@ -40,6 +57,9 @@ log_tick() {
   local fields
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
     "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
+  if [ -n "$pairing" ]; then
+    fields="pairing=$pairing used_sec=$used limit_sec=$limit_sec limit_off=${limit_off:-0} status=$status idle_sec=${idle_sec:-unknown} $fields"
+  fi
   write_play_log "$fields"
 }
 trap log_tick EXIT
@@ -70,29 +90,27 @@ while IFS='=' read -r k v; do
   esac
 done < "$CONFIG"
 
+active=0
+pids=""
 if [ "$enabled" != "1" ]; then
   rule=disabled
-  exit 0
-fi
-[ -n "$target_user" ] || exit 0
-uid=$(id -u "$target_user" 2>/dev/null) || exit 0
-
-pids=$(collect_pids "$uid" "$targets")
-pidlist=${pids//$'\n'/,}
-if [ -n "$pidlist" ]; then
-  matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
-    {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
-     printf "%s%s:%s", sep, $0, pid; sep=","}')
-fi
-active=0
-idle_limit=$(parse_idle_limit "$input_idle_sec") || idle_limit=120
-sample_activity "$uid" "$pidlist" "$idle_limit" "$cpu_threshold" && active=1
-if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
-  last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
+elif [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
+  pids=$(collect_pids "$uid" "$targets")
+  pidlist=${pids//$'\n'/,}
+  if [ -n "$pidlist" ]; then
+    matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
+      {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
+       printf "%s%s:%s", sep, $0, pid; sep=","}')
+  fi
+  idle_limit=$(parse_idle_limit "$input_idle_sec") || idle_limit=120
+  sample_activity "$uid" "$pidlist" "$idle_limit" "$cpu_threshold" && active=1
+  if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
+    last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
+  fi
 fi
 
 # ---- load state ----
-today=$(date +%F)
+today=${tick_time%%T*}
 s_date=""; used=0; bonus=0; warned=0
 if [ -r "$STATE" ]; then
   while IFS='=' read -r k v; do
@@ -107,11 +125,28 @@ fi
 
 # On date change: append yesterday's total to history, then reset
 if [ "$s_date" != "$today" ]; then
-  if [ -n "$s_date" ]; then
+  if [ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ] && [ -n "$s_date" ]; then
     echo "$s_date used_min=$(( used / 60 ))" >> "$USAGE_LOG"
   fi
   used=0; bonus=0; warned=0
 fi
+
+remote_date=""; remote_bonus=0; limit_off=0
+if [ -r "$APP_DIR/remote.policy" ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in
+      date)      remote_date="$v" ;;
+      bonus)     remote_bonus="$v" ;;
+      limit_off) limit_off="$v" ;;
+    esac
+  done < "$APP_DIR/remote.policy"
+fi
+if [ "$remote_date" != "$today" ]; then
+  remote_bonus=0; limit_off=0
+fi
+dow=$(date -r "$sample_time" +%u)
+if [ "$dow" -ge 6 ]; then daily_min=$weekend_limit_min; else daily_min=$weekday_limit_min; fi
+limit_sec=$(( daily_min * 60 + bonus + remote_bonus ))
 
 save_state() {
   printf 'date=%s\nused=%s\nbonus=%s\nwarned=%s\n' \
@@ -119,10 +154,7 @@ save_state() {
   chmod 644 "$STATE" 2>/dev/null
 }
 
-if [ -z "$pids" ]; then
-  save_state
-  exit 0
-fi
+[ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ] || exit 0
 
 if [ "$active" = 1 ]; then
   used=$(( used + TICK ))
@@ -180,7 +212,21 @@ hm_to_min() { echo $(( 10#${1%%:*} * 60 + 10#${1##*:} )); }
 now_min=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
 start_min=$(hm_to_min "$allowed_start")
 end_min=$(hm_to_min "$allowed_end")
+status=idle
 if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
+  status=curfew
+elif [ "$limit_off" = 1 ]; then
+  status=limit-off
+elif [ "$used" -ge "$limit_sec" ]; then
+  status=blocked
+elif [ "$active" = 1 ]; then
+  status=playing
+fi
+if [ -z "$pids" ]; then
+  save_state
+  exit 0
+fi
+if [ "$status" = curfew ]; then
   ended=curfew
   write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
   kill_targets
@@ -189,23 +235,15 @@ if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
   exit 0
 fi
 
-# ---- daily limit check (weekday/weekend + today's bonus) ----
-dow=$(date +%u)   # 1=Mon ... 6=Sat 7=Sun
-if [ "$dow" -ge 6 ]; then
-  limit_sec=$(( weekend_limit_min * 60 + bonus ))
-else
-  limit_sec=$(( weekday_limit_min * 60 + bonus ))
-fi
-
 remain=$(( limit_sec - used ))
 notice=""
-if [ "$remain" -le 0 ]; then
+if [ "$status" = blocked ]; then
   ended=daily-limit
   kill_targets
   notice=timeup
 else
   remain_curfew=$(( (end_min - now_min) * 60 ))
-  if [ "$active" = 0 ] || [ "$remain_curfew" -lt "$remain" ]; then
+  if [ "$limit_off" = 1 ] || [ "$active" = 0 ] || [ "$remain_curfew" -lt "$remain" ]; then
     remain=$remain_curfew
   fi
   if [ "$remain" -le 60 ]; then
