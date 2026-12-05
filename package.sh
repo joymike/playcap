@@ -9,7 +9,7 @@ PKG="dist/PlayCap"
 rm -rf dist
 mkdir -p "$PKG/scripts" "$PKG/daemon"
 
-cp scripts/monitor.sh scripts/ctl.sh "$PKG/scripts/"
+cp scripts/monitor.sh scripts/ctl.sh scripts/activity.sh "$PKG/scripts/"
 cp scripts/install.sh scripts/uninstall.sh "$PKG/"
 cp installer/Install.command installer/Uninstall.command "$PKG/"
 cp daemon/com.nabehiro.playcap.plist "$PKG/daemon/"

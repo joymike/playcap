@@ -11,6 +11,21 @@ trap 'pkill -9 -U "$(id -u)" -i fakegame 2>/dev/null; kill -9 ${FAKE_PIDS:-} 2>/
 export PLAYCAP_DIR="$WORK/data"
 export PLAYCAP_TICK=30
 
+# Keep the original CPU-path tests independent of this Mac's console state.
+export TEST_CONSOLE_UID TEST_HID_IDLE_NS="" TEST_LOCK="" TEST_SESSION="" TEST_BONUS_CTL=""
+TEST_CONSOLE_UID=$(id -u)
+stat() {
+  if [ "${3:-}" = "/dev/console" ]; then printf '%s\n' "$TEST_CONSOLE_UID"
+  else command stat "$@"; fi
+}
+ioreg() {
+  case "$*" in
+    *HIDIdleTime*) [ -z "$TEST_HID_IDLE_NS" ] || printf '"HIDIdleTime" = %s\n' "$TEST_HID_IDLE_NS" ;;
+    *Root*)        [ -z "$TEST_LOCK" ] || printf '"IOConsoleLocked" = %s\n' "$TEST_LOCK" ;;
+  esac
+}
+export -f stat ioreg
+
 MON="$REPO/scripts/monitor.sh"
 CTL="$REPO/scripts/ctl.sh"
 
@@ -20,7 +35,12 @@ check() { # $1=description $2=condition(0=OK)
   else echo "  FAIL: $1"; fail=$((fail+1)); fi
 }
 
-mkdir -p "$PLAYCAP_DIR"
+mkdir -p "$PLAYCAP_DIR" "$WORK/bin"
+printf '%s\n' '#!/bin/bash' \
+  '[ -z "$TEST_BONUS_CTL" ] || bash "$TEST_BONUS_CTL" add-bonus 30 >/dev/null' \
+  'printf "%s\n" "$TEST_SESSION"' > "$WORK/bin/osascript"
+chmod +x "$WORK/bin/osascript"
+export PATH="$WORK/bin:$PATH"
 
 # Fake game binaries (self-compiled; copies of system binaries get AMFI-killed).
 # "active" fakes spin the CPU (= real gameplay), "idle" fakes just sleep
@@ -72,7 +92,7 @@ bash "$MON"; bash "$MON"; bash "$MON"
 used=$(get_state used)
 check "3 ticks -> used=90 (got: $used)" "$([ "$used" = "90" ]; echo $?)"
 check "3 charged tick entries include process, front app and input fields" \
-  "$([ "$(grep -Ec "event=tick matched=RobloxPlayer:$RB_PID front_app=.+ last_input=.+ charged_sec=30 rule=cpu ended=none$" "$PLAYCAP_DIR/play.log")" = "3" ]; echo $?)"
+  "$([ "$(grep -Ec "event=tick matched=RobloxPlayer:$RB_PID front_app=.+ last_input=.+ charged_sec=30 rule=cpu-fallback ended=none$" "$PLAYCAP_DIR/play.log")" = "3" ]; echo $?)"
 kill -0 "$RB_PID" 2>/dev/null
 check "process survives under the limit" "$?"
 
@@ -119,7 +139,7 @@ kill -0 "$RB_PID" 2>/dev/null
 check "killed outside curfew window" "$([ "$?" != "0" ]; echo $?)"
 grep -q 'event=play-ended reason=curfew allowed=00:00-00:01$' "$PLAYCAP_DIR/play.log"
 check "curfew enforcement is logged separately" "$?"
-tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=30 rule=cpu ended=curfew$"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=30 rule=cpu-fallback ended=curfew$"
 check "curfew tick records both the charge and the reason play ended" "$?"
 stop_all
 
@@ -174,7 +194,7 @@ check "PlayCapPanel neither counted nor killed (used=$used, alive=$alive)" \
   "$([ "$used" = "0" ] && [ "$alive" = "0" ]; echo $?)"
 stop_all
 
-echo "=== Test 9b: idle tray-resident process is neither counted nor killed ==="
+echo "=== Test 9b: idle tray-resident process is not counted but limits still apply ==="
 rm -f "$PLAYCAP_DIR/state"
 write_config
 start_idle RobloxPlayer; TRAY_PID=$LAST_PID
@@ -184,17 +204,17 @@ kill -0 "$TRAY_PID" 2>/dev/null
 alive=$?
 check "idle process: not counted, stays alive (used=$used, alive=$alive)" \
   "$([ "$used" = "0" ] && [ "$alive" = "0" ]; echo $?)"
-tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$TRAY_PID .*charged_sec=0 rule=idle-skip ended=none$"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$TRAY_PID .*charged_sec=0 rule=cpu-fallback-idle ended=none$"
 check "idle tray tick is logged without a charge" "$?"
-# Even over the limit an idle process is left alone (prevents kill/notify spam
-# when the tray process would respawn all evening)
+# Reaching the limit blocks the process even when the tick isn't chargeable.
 printf 'date=%s\nused=99999\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
 bash "$MON"
 used=$(get_state used)
 kill -0 "$TRAY_PID" 2>/dev/null
 alive=$?
-check "idle process over limit: untouched (used=$used, alive=$alive)" \
-  "$([ "$used" = "99999" ] && [ "$alive" = "0" ]; echo $?)"
+check "idle process over limit: killed without charge (used=$used, alive=$alive)" \
+  "$([ "$used" = "99999" ] && [ "$alive" != "0" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=0 rule=cpu-fallback-idle ended=daily-limit$'; echo $?)"
 stop_all
 
 echo "=== Test 10: ctl.sh commands ==="
@@ -233,13 +253,66 @@ check "rotated log keeps one previous file and starts a private new log" \
      [ "$(stat -f %Lp "$PLAYCAP_DIR/play.log")" = "600" ] &&
      [ "$(wc -l < "$PLAYCAP_DIR/play.log" | tr -d ' ')" = "1" ]; echo $?)"
 
-echo "=== Test 12: a stalled console probe cannot block enforcement ==="
-mkdir -p "$WORK/bin"
+echo "=== Test 12: foreground play with recent input, regardless of CPU ==="
+rm -f "$PLAYCAP_DIR/state"
+write_config
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_LOCK=No
+TEST_HID_IDLE_NS=120000000000
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+bash "$MON"
+check "input exactly 120 seconds old charges even with low CPU" "$([ "$(get_state used)" = "30" ]; echo $?)"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -Eq 'front_app=Roblox last_input=[0-9]{4}-.* charged_sec=30 rule=recent-input'
+check "charged tick records front app and approximate last input time" "$?"
+bash "$CTL" status --raw | grep -q '^running=1$'
+check "status agrees with recent-input detection" "$?"
+bash "$CTL" status --raw | grep -q '^input_idle_sec=120$'
+check "config without an input idle setting defaults to 120 seconds" "$?"
+bash "$CTL" set-input-idle 090 >/dev/null
+grep -q '^input_idle_sec=90$' "$PLAYCAP_DIR/config"
+check "set-input-idle stores a decimal seconds value" "$?"
+bash "$CTL" set-input-idle -1 >/dev/null 2>&1
+check "set-input-idle rejects invalid seconds" "$([ "$?" != "0" ]; echo $?)"
+stop_all
+
+echo "=== Test 13: each known failing gate skips even with high CPU ==="
+start_active RobloxPlayer; RB_PID=$LAST_PID
+expect_no_charge() {
+  local before
+  before=$(get_state used)
+  bash "$MON"
+  check "$1 (no charge; logs $2)" \
+    "$([ "$(get_state used)" = "$before" ] &&
+       tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "charged_sec=0 rule=$2 ended=none$"; echo $?)"
+}
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+expect_no_charge "120 seconds of idle input with a configured 90-second threshold" input-idle
+TEST_HID_IDLE_NS=90000000001
+expect_no_charge "one nanosecond over the configured threshold" input-idle
+TEST_HID_IDLE_NS=1000000000
+TEST_SESSION="$$|unknown|yes|no|YouTube Browser"
+expect_no_charge "another app in front" not-frontmost
+TEST_SESSION="$RB_PID|unknown|no|no|Roblox"
+expect_no_charge "no visible game window" no-visible-window
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+TEST_LOCK=Yes
+expect_no_charge "screen locked" screen-locked
+TEST_LOCK=No
+TEST_SESSION="$RB_PID|unknown|yes|yes|Roblox"
+expect_no_charge "screensaver active" screensaver
+TEST_CONSOLE_UID=0
+expect_no_charge "another user owns the console" not-console-user
+TEST_CONSOLE_UID=$(id -u)
+TEST_SESSION="$$|unknown|unknown|unknown|YouTube Browser"
+TEST_HID_IDLE_NS=""
+expect_no_charge "known other app in front with missing input/window signals" not-frontmost
+stop_all
+
+echo "=== Test 14: a stalled console probe falls back to CPU ==="
 printf '%s\n' '#!/bin/bash' \
-  'case "$8" in' \
-  '  front) printf "ASN:0x0-0x1:\n" ;;' \
-  '  info) touch "$PLAYCAP_DIR/probe-ran"; printf "\"LSDisplayName\"=\"Partial\"\n"; exec /bin/sleep 12 ;;' \
-  'esac' > "$WORK/bin/launchctl"
+  '[ "$8" = "-l" ] || exit 0' \
+  'touch "$PLAYCAP_DIR/probe-ran"; printf "1|unknown|no|yes|Partial\n"; exec /bin/sleep 12' \
+  > "$WORK/bin/launchctl"
 chmod +x "$WORK/bin/launchctl"
 write_config
 printf 'date=%s\nused=7200\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
@@ -247,22 +320,20 @@ start_active RobloxPlayer; RB_PID=$LAST_PID
 SECONDS=0
 (
   id() { if [ "$#" = 1 ] && [ "$1" = "-u" ]; then echo 0; else command id "$@"; fi; }
-  stat() {
-    if [ "${3:-}" = "/dev/console" ]; then command id -u; else command stat "$@"; fi
-  }
-  export -f id stat
-  PATH="$WORK/bin:$PATH" bash "$MON"
+  export -f id
+  bash "$MON"
 )
 elapsed=$SECONDS
 check "hanging child-session diagnostic returns before the command's own sleep (elapsed: ${elapsed}s)" \
   "$([ -e "$PLAYCAP_DIR/probe-ran" ] && [ "$elapsed" -lt 8 ]; echo $?)"
-check "timed-out diagnostic is unknown; the tick is charged and the limit enforced" \
+check "timed-out session is unknown; CPU fallback charges the tick and enforces the limit" \
   "$(! kill -0 "$RB_PID" 2>/dev/null &&
      [ "$(get_state used)" = "7230" ] &&
-     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu ended=daily-limit$'; echo $?)"
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu-fallback ended=daily-limit$'; echo $?)"
 stop_all
+rm -f "$WORK/bin/launchctl"
 
-echo "=== Test 13: uninstall log retention ==="
+echo "=== Test 15: uninstall log retention ==="
 UNINSTALL_DATA="$WORK/uninstall-data"
 mkdir -p "$UNINSTALL_DATA"
 touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log"
@@ -288,6 +359,70 @@ check "default uninstall removes both play logs and keeps usage history" \
      [ -f "$UNINSTALL_DATA/usage.log" ]; echo $?)"
 run_uninstall --purge >/dev/null
 check "purge removes the entire support directory" "$([ ! -e "$UNINSTALL_DATA" ]; echo $?)"
+
+echo "=== Test 16: a bonus added during a sample survives an idle tick ==="
+write_config
+printf 'date=%s\nused=60\nbonus=0\nwarned=1\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+TEST_BONUS_CTL="$CTL" bash "$MON"
+check "idle tick keeps a bonus added while the session was being sampled" \
+  "$([ "$(get_state used)" = "60" ] && [ "$(get_state bonus)" = "1800" ]; echo $?)"
+
+echo "=== Test 17: input idle range and uncharged curfew enforcement ==="
+write_config
+bash "$CTL" set-input-idle 30 >/dev/null &&
+  grep -q '^input_idle_sec=30$' "$PLAYCAP_DIR/config"
+check "set-input-idle accepts the minimum of 30 seconds" "$?"
+for invalid in 0 29; do
+  bash "$CTL" set-input-idle "$invalid" >/dev/null 2>&1
+  check "set-input-idle rejects $invalid seconds" "$([ "$?" != 0 ]; echo $?)"
+done
+write_config input_idle_sec=0
+rm -f "$PLAYCAP_DIR/state"
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+TEST_HID_IDLE_NS=60000000000
+bash "$CTL" status --raw | grep -q '^input_idle_sec=120$'
+check "status falls back to 120 seconds for an invalid config value" "$?"
+bash "$MON"
+check "monitor also falls back to 120 seconds (60-second-old input charges)" \
+  "$([ "$(get_state used)" = "30" ]; echo $?)"
+sed -i '' 's/^allowed_end=.*/allowed_end=00:00/' "$PLAYCAP_DIR/config"
+TEST_HID_IDLE_NS=121000000000
+bash "$MON"
+check "curfew kills a game even when old input prevents charging" \
+  "$(! kill -0 "$RB_PID" 2>/dev/null && [ "$(get_state used)" = "30" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=0 rule=input-idle ended=curfew$'; echo $?)"
+stop_all
+
+echo "=== Test 18: curfew warnings for a background game ==="
+write_config
+sed -i '' 's/^allowed_end=.*/allowed_end=21:00/' "$PLAYCAP_DIR/config"
+printf 'date=%s\nused=7170\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_SESSION="$$|unknown|yes|no|Browser"
+TEST_HID_IDLE_NS=1000000000
+background_tick() (
+  local hour="$1" minute="$2"
+  date() {
+    case "$1" in
+      +%H) echo "$TEST_HOUR" ;;
+      +%M) echo "$TEST_MINUTE" ;;
+      *) command date "$@" ;;
+    esac
+  }
+  export -f date
+  TEST_HOUR="$hour" TEST_MINUTE="$minute" bash "$MON"
+)
+background_tick 20 45
+check "background game gets no countdown for 30 seconds of unspent daily time" \
+  "$([ "$(get_state warned)" = "0" ]; echo $?)"
+for band in 50:1 55:2 59:3; do
+  background_tick 20 "${band%:*}"
+  check "background game reaches curfew warning stage ${band#*:} at 20:${band%:*} without charging" \
+    "$([ "$(get_state warned)" = "${band#*:}" ] && [ "$(get_state used)" = "7170" ] &&
+       kill -0 "$RB_PID" 2>/dev/null; echo $?)"
+done
+stop_all
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
