@@ -47,6 +47,7 @@
   #more{margin-top:10px;width:100%} .notice{margin-top:8px;font-size:13px;color:var(--muted)}
   #error:not(:empty){padding:9px 12px;background:#fce7db;border-radius:10px;color:#862f16;margin-bottom:10px}
   form label{display:grid;gap:4px;margin:12px 0} form button{width:100%}
+  .link-button{margin-top:4px;background:none;border:0;color:var(--accent);text-decoration:underline}
   #device-row{margin-bottom:10px} #device{max-width:65%}
   #timeline-head{flex-wrap:wrap} #day{font-size:13px}
   @media(min-width:620px){main{padding-inline:24px}.card{padding:20px}.hero{padding:24px}.timeline li{grid-template-columns:90px minmax(0,1fr) auto}}
@@ -65,6 +66,16 @@
       <label>Email <input id="email" type="email" autocomplete="username" required></label>
       <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
       <button class="primary">Sign in</button>
+      <button id="forgot" type="button" class="link-button">Forgot password?</button>
+      <p id="reset-note" class="notice" role="status"></p>
+    </form>
+  </section>
+  <section id="password-setup" class="card" hidden>
+    <h1>Set your password</h1>
+    <p class="sub">Choose a password for your PlayCap parent account.</p>
+    <form id="set-password">
+      <label>New password <input id="new-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="primary">Save password</button>
     </form>
   </section>
   <div id="dashboard" hidden>
@@ -147,6 +158,7 @@
   }
   const pageSize = 80;
   let api, deviceId, current, day, records = [], loading = false, sending = false, generation = 0, overview = 0;
+  let needsPassword = false;
   const demoDay = '2026-10-22';
   const demoBase = {local_day:demoDay, sampled_at:demoDay + 'T19:42:30Z', utc_offset_min:-420,
     used_sec:3600, limit_sec:3600, limit_off:false, status:'blocked'};
@@ -250,7 +262,7 @@
     renderTicks(query.length > pageSize);
   }
   async function refresh(force = false) {
-    if ((loading && !force) || !deviceId) return;
+    if (needsPassword || (loading && !force) || !deviceId) return;
     const version = ++overview;
     loading = true;
     const prevDay = day;
@@ -273,8 +285,16 @@
       if (version === overview) setError('Could not refresh the dashboard. Check your connection and try again.');
     } finally { if (version === overview) loading = false; }
   }
-  async function openDashboard() {
+  function showPasswordForm() {
     byId('login').hidden = true;
+    byId('dashboard').hidden = true;
+    byId('logout').hidden = false;
+    byId('password-setup').hidden = false;
+  }
+  async function openDashboard() {
+    if (needsPassword) { showPasswordForm(); return; }
+    byId('login').hidden = true;
+    byId('password-setup').hidden = true;
     byId('logout').hidden = demo;
     byId('dashboard').hidden = false;
     const devices = demo ? [{id:'demo',name:'Sample Mac'}] :
@@ -338,6 +358,38 @@
     } catch { setError('Could not sign in. Check your credentials and connection.'); }
     finally { submit.disabled = false; }
   };
+  byId('forgot').onclick = async () => {
+    const email = byId('email');
+    if (!email.reportValidity()) return;
+    const button = byId('forgot');
+    button.disabled = true;
+    setError();
+    byId('reset-note').textContent = '';
+    try {
+      const redirect = new URL(location.href);
+      redirect.hash = '';
+      data(await api.auth.resetPasswordForEmail(email.value,{redirectTo:redirect.href}));
+      byId('reset-note').textContent = 'If this address has a parent account, check your inbox for a reset link.';
+    } catch { setError('Could not request a password reset. Please try again.'); }
+    finally { button.disabled = false; }
+  };
+  byId('set-password').onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.currentTarget.querySelector('button');
+    const password = byId('new-password');
+    submit.disabled = true;
+    setError();
+    try {
+      data(await api.auth.updateUser({password:password.value}));
+    } catch {
+      setError('Could not save your password. Try a different password or request a new reset link.');
+      return;
+    } finally { submit.disabled = false; }
+    password.value = '';
+    needsPassword = false;
+    try { await openDashboard(); }
+    catch { setError('Password saved, but the dashboard could not load. Try refreshing.'); }
+  };
   byId('logout').onclick = async () => {
     try { data(await api.auth.signOut({scope:'local'})); location.reload(); }
     catch { setError('Could not sign out. Please try again.'); }
@@ -354,9 +406,21 @@
     }
     if (!window.supabase) { setError('Could not load the sign-in library. Check your connection.'); return; }
     try {
+      const linkType = new URLSearchParams(location.hash.slice(1)).get('type');
+      needsPassword = linkType === 'invite' || linkType === 'recovery';
       api = window.supabase.createClient(config.url,config.key);
+      api.auth.onAuthStateChange((event,session) => {
+        if (event === 'PASSWORD_RECOVERY' && session) {
+          needsPassword = true;
+          showPasswordForm();
+        }
+      });
       if (data(await api.auth.getSession()).session) await openDashboard();
-      else byId('login').hidden = false;
+      else {
+        if (needsPassword) setError('This password link has expired. Request a new link below.');
+        needsPassword = false;
+        byId('login').hidden = false;
+      }
       setInterval(() => refresh(),15000);
     } catch { setError('Could not load the parent account. Check the dashboard setup and connection.'); }
   });
