@@ -14,6 +14,8 @@ PLAY_LOG="$APP_DIR/play.log"
 TICK="${PLAYCAP_TICK:-30}"
 
 [ -r "$CONFIG" ] || exit 0
+# shellcheck source=scripts/activity.sh
+. "$(dirname "$0")/activity.sh"
 
 sample_time=$(date +%s)
 tick_time=$(date -r "$sample_time" '+%Y-%m-%dT%H:%M:%S%z')
@@ -52,6 +54,7 @@ target_user=""
 targets="roblox"
 lang="auto"
 cpu_threshold=5
+input_idle_sec=120
 while IFS='=' read -r k v; do
   case "$k" in
     enabled)            enabled="$v" ;;
@@ -63,6 +66,7 @@ while IFS='=' read -r k v; do
     targets)            targets="$v" ;;
     lang)               lang="$v" ;;
     cpu_threshold)      cpu_threshold="$v" ;;
+    input_idle_sec)     input_idle_sec="$v" ;;
   esac
 done < "$CONFIG"
 
@@ -72,27 +76,6 @@ if [ "$enabled" != "1" ]; then
 fi
 [ -n "$target_user" ] || exit 0
 uid=$(id -u "$target_user" 2>/dev/null) || exit 0
-
-console_command() {
-  if [ "$(id -u)" = "$uid" ]; then
-    "$@"
-  else
-    launchctl asuser "$uid" sudo -u "$target_user" "$@"
-  fi
-}
-
-if [ "$(stat -f %u /dev/console)" = "$uid" ]; then
-  front_asn=$(console_command /usr/bin/lsappinfo front 2>/dev/null) || front_asn=""
-  if [ -n "$front_asn" ]; then
-    front_app=$(console_command /usr/bin/lsappinfo info -only name "$front_asn" 2>/dev/null \
-      | sed -n 's/^"LSDisplayName"="\(.*\)"$/\1/p')
-  fi
-fi
-idle_sec=$(ioreg -r -k HIDIdleTime -d 1 2>/dev/null \
-  | awk '/"HIDIdleTime" = [0-9]+/ {printf "%.0f\n", int($NF / 1000000000); exit}')
-if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
-  last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
-fi
 
 # ---- load state ----
 today=$(date +%F)
@@ -122,57 +105,25 @@ save_state() {
   chmod 644 "$STATE" 2>/dev/null
 }
 
-# ---- detect monitored processes ----
-# Match by process name only (never -f: URL arguments in browsers would false-match).
-# Exclude PlayCap's own components so a broad user pattern can't kill the GUI.
-collect_pids() {
-  local pat pid name result=""
-  local IFS_BAK="$IFS"
-  IFS=','
-  for pat in $targets; do
-    IFS="$IFS_BAK"
-    [ -n "$pat" ] || continue
-    for pid in $(pgrep -U "$uid" -i "$pat" 2>/dev/null); do
-      name=$(basename "$(ps -o comm= -p "$pid" 2>/dev/null)" 2>/dev/null)
-      [ -n "$name" ] || continue
-      case "$name" in
-        PlayCap*|playcap*) continue ;;
-      esac
-      result="$result $pid"
-    done
-    IFS=','
-  done
-  IFS="$IFS_BAK"
-  echo "$result" | tr ' ' '\n' | grep -v '^$' | sort -u
-}
-
-pids=$(collect_pids)
-if [ -z "$pids" ]; then
-  rule=not-running
-  save_state
-  exit 0
+pids=$(collect_pids "$uid" "$targets")
+pidlist=${pids//$'\n'/,}
+if [ -n "$pidlist" ]; then
+  matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
+    {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
+     printf "%s%s:%s", sep, $0, pid; sep=","}')
 fi
-
-# ---- activity check: count (and enforce) only during actual play ----
-# Roblox keeps a resident "RobloxPlayer -launchToTray" process after the window
-# is closed. An idle tray process must not consume the daily budget, so a tick
-# only counts when the matched processes show real CPU activity. Gameplay runs
-# at tens of percent CPU; the idle tray sits at ~0%.
-pidlist=$(echo "$pids" | tr '\n' ',' | sed 's/,$//')
-matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
-  {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
-   printf "%s%s:%s", sep, $0, pid; sep=","}')
-active=$(ps -o %cpu= -p "$pidlist" 2>/dev/null \
-  | awk -v t="$cpu_threshold" '{s+=$1} END {print (s>=t ? 1 : 0)}')
-if [ "$active" != "1" ]; then
-  rule=idle-skip
+active=0
+sample_activity "$uid" "$pidlist" "$(normalize_idle_limit "$input_idle_sec")" "$cpu_threshold" && active=1
+if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
+  last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
+fi
+if [ "$active" = 0 ]; then
   save_state
   exit 0
 fi
 
 used=$(( used + TICK ))
 charged_sec=$TICK
-rule=cpu
 
 # ---- language resolution (auto = target user's macOS locale) ----
 if [ "$lang" = "auto" ]; then

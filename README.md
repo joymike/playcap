@@ -19,9 +19,10 @@ time and quits the game when time is up — **no matter which Roblox account is 
 ## Features
 
 - Daily play time limit (separate weekday / weekend settings)
-- Tray-aware counting: modern Roblox keeps a resident process after you close the
-  window — PlayCap counts only actual play (CPU activity), so idle tray time never
-  burns the budget
+- Play counts only when the game is frontmost in the monitored user's console
+  session, has a visible on-screen window, the screen is unlocked with no
+  screensaver, and there was recent input. An idle tray process or a game left
+  beside a foreground browser does not count.
 - Allowed-hours window (e.g. nothing before 07:00 or after 21:00)
 - Warnings at 10 / 5 / 1 minutes remaining, then the game quits
 - "+30 min today" bonus button (auto-resets tomorrow)
@@ -41,8 +42,8 @@ time and quits the game when time is up — **no matter which Roblox account is 
       │
       ▼
 [monitor.sh] ── pgrep by process name (never -f: no false matches on browser URLs)
-      │           ├─ counts time only during actual play (CPU-activity check:
-      │           │   Roblox's idle tray-resident process doesn't count)
+      │           ├─ counts foreground, visible play with recent input
+      │           │   (CPU fallback only when a required signal is unavailable)
       │           ├─ notifies the child's session at 10/5/1 min remaining
       │           └─ over the limit / outside allowed hours → kills the game
       ▼
@@ -61,6 +62,9 @@ Each tick shows the time, matched process names/PIDs, sampled front app, approxi
 last input time (not what was typed or clicked), charged seconds and counting rule.
 `ended` distinguishes the daily limit from curfew, which also gets a separate event.
 The logs stay on the Mac and rotate at 2 MiB, keeping one previous file.
+
+The recent-input window is 120 seconds by default. Change it with
+`sudo playcap set-input-idle 90` (the `input_idle_sec` setting).
 
 ## Install
 
@@ -84,6 +88,10 @@ prebuilt, tested, with an illustrated setup guide (English/Japanese) and email s
 
 ## Honest limitations
 
+- PlayCap samples every 30 seconds. It checks the front app **at the tick**, not
+  which app received the last input. Switching back to a game just after using
+  another app can still count that tick. A `cpu-fallback` log entry means the
+  monitor couldn't determine all required signals and used CPU activity instead.
 - A technically savvy child could copy and rename the game binary to dodge process-name
   matching. Check usage.log if reported play time looks implausibly low
 - Notifications are best-effort (macOS may ask for notification permission once);

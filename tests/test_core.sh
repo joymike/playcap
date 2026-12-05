@@ -11,6 +11,22 @@ trap 'pkill -9 -U "$(id -u)" -i fakegame 2>/dev/null; kill -9 ${FAKE_PIDS:-} 2>/
 export PLAYCAP_DIR="$WORK/data"
 export PLAYCAP_TICK=30
 
+# Keep the original CPU-path tests independent of this Mac's console state.
+export TEST_CONSOLE_UID TEST_HID_IDLE_NS="" TEST_LOCK="" TEST_SESSION=""
+TEST_CONSOLE_UID=$(id -u)
+stat() {
+  if [ "${3:-}" = "/dev/console" ]; then printf '%s\n' "$TEST_CONSOLE_UID"
+  else command stat "$@"; fi
+}
+ioreg() {
+  case "$*" in
+    *HIDIdleTime*) [ -z "$TEST_HID_IDLE_NS" ] || printf '"HIDIdleTime" = %s\n' "$TEST_HID_IDLE_NS" ;;
+    *Root*)        [ -z "$TEST_LOCK" ] || printf '"IOConsoleLocked" = %s\n' "$TEST_LOCK" ;;
+  esac
+}
+osascript() { printf '%s\n' "$TEST_SESSION"; }
+export -f stat ioreg osascript
+
 MON="$REPO/scripts/monitor.sh"
 CTL="$REPO/scripts/ctl.sh"
 
@@ -72,7 +88,7 @@ bash "$MON"; bash "$MON"; bash "$MON"
 used=$(get_state used)
 check "3 ticks -> used=90 (got: $used)" "$([ "$used" = "90" ]; echo $?)"
 check "3 charged tick entries include process, front app and input fields" \
-  "$([ "$(grep -Ec "event=tick matched=RobloxPlayer:$RB_PID front_app=.+ last_input=.+ charged_sec=30 rule=cpu ended=none$" "$PLAYCAP_DIR/play.log")" = "3" ]; echo $?)"
+  "$([ "$(grep -Ec "event=tick matched=RobloxPlayer:$RB_PID front_app=.+ last_input=.+ charged_sec=30 rule=cpu-fallback ended=none$" "$PLAYCAP_DIR/play.log")" = "3" ]; echo $?)"
 kill -0 "$RB_PID" 2>/dev/null
 check "process survives under the limit" "$?"
 
@@ -119,7 +135,7 @@ kill -0 "$RB_PID" 2>/dev/null
 check "killed outside curfew window" "$([ "$?" != "0" ]; echo $?)"
 grep -q 'event=play-ended reason=curfew allowed=00:00-00:01$' "$PLAYCAP_DIR/play.log"
 check "curfew enforcement is logged separately" "$?"
-tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=30 rule=cpu ended=curfew$"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=30 rule=cpu-fallback ended=curfew$"
 check "curfew tick records both the charge and the reason play ended" "$?"
 stop_all
 
@@ -184,7 +200,7 @@ kill -0 "$TRAY_PID" 2>/dev/null
 alive=$?
 check "idle process: not counted, stays alive (used=$used, alive=$alive)" \
   "$([ "$used" = "0" ] && [ "$alive" = "0" ]; echo $?)"
-tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$TRAY_PID .*charged_sec=0 rule=idle-skip ended=none$"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$TRAY_PID .*charged_sec=0 rule=cpu-fallback-idle ended=none$"
 check "idle tray tick is logged without a charge" "$?"
 # Even over the limit an idle process is left alone (prevents kill/notify spam
 # when the tray process would respawn all evening)
@@ -232,6 +248,61 @@ check "rotated log keeps one previous file and starts a private new log" \
   "$([ "$(stat -f %z "$PLAYCAP_DIR/play.log.1")" = "2097152" ] &&
      [ "$(stat -f %Lp "$PLAYCAP_DIR/play.log")" = "600" ] &&
      [ "$(wc -l < "$PLAYCAP_DIR/play.log" | tr -d ' ')" = "1" ]; echo $?)"
+
+echo "=== Test 12: foreground play with recent input, regardless of CPU ==="
+rm -f "$PLAYCAP_DIR/state"
+write_config
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_LOCK=No
+TEST_HID_IDLE_NS=120000000000
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+bash "$MON"
+check "input exactly 120 seconds old charges even with low CPU" "$([ "$(get_state used)" = "30" ]; echo $?)"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -Eq 'front_app=Roblox last_input=[0-9]{4}-.* charged_sec=30 rule=recent-input'
+check "charged tick records front app and approximate last input time" "$?"
+bash "$CTL" status --raw | grep -q '^running=1$'
+check "status agrees with recent-input detection" "$?"
+bash "$CTL" status --raw | grep -q '^input_idle_sec=120$'
+check "config without an input idle setting defaults to 120 seconds" "$?"
+bash "$CTL" set-input-idle 090 >/dev/null
+grep -q '^input_idle_sec=90$' "$PLAYCAP_DIR/config"
+check "set-input-idle stores a decimal seconds value" "$?"
+bash "$CTL" set-input-idle -1 >/dev/null 2>&1
+check "set-input-idle rejects invalid seconds" "$([ "$?" != "0" ]; echo $?)"
+stop_all
+
+echo "=== Test 13: each known failing gate skips even with high CPU ==="
+start_active RobloxPlayer; RB_PID=$LAST_PID
+expect_no_charge() {
+  local before
+  before=$(get_state used)
+  bash "$MON"
+  check "$1 (no charge; logs $2)" \
+    "$([ "$(get_state used)" = "$before" ] &&
+       tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "charged_sec=0 rule=$2 ended=none$"; echo $?)"
+}
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+expect_no_charge "120 seconds of idle input with a configured 90-second threshold" input-idle
+TEST_HID_IDLE_NS=90000000001
+expect_no_charge "one nanosecond over the configured threshold" input-idle
+TEST_HID_IDLE_NS=1000000000
+TEST_SESSION="$$|unknown|yes|no|YouTube Browser"
+expect_no_charge "another app in front" not-frontmost
+TEST_SESSION="$RB_PID|unknown|no|no|Roblox"
+expect_no_charge "no visible game window" no-visible-window
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+TEST_LOCK=Yes
+expect_no_charge "screen locked" screen-locked
+TEST_LOCK=No
+TEST_SESSION="$RB_PID|unknown|yes|yes|Roblox"
+expect_no_charge "screensaver active" screensaver
+TEST_CONSOLE_UID=0
+expect_no_charge "another user owns the console" not-console-user
+TEST_CONSOLE_UID=$(id -u)
+TEST_SESSION="$$|unknown|unknown|unknown|YouTube Browser"
+TEST_HID_IDLE_NS=""
+expect_no_charge "known other app in front with missing input/window signals" not-frontmost
+stop_all
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
