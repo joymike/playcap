@@ -24,8 +24,7 @@ ioreg() {
     *Root*)        [ -z "$TEST_LOCK" ] || printf '"IOConsoleLocked" = %s\n' "$TEST_LOCK" ;;
   esac
 }
-osascript() { printf '%s\n' "$TEST_SESSION"; }
-export -f stat ioreg osascript
+export -f stat ioreg
 
 MON="$REPO/scripts/monitor.sh"
 CTL="$REPO/scripts/ctl.sh"
@@ -36,7 +35,10 @@ check() { # $1=description $2=condition(0=OK)
   else echo "  FAIL: $1"; fail=$((fail+1)); fi
 }
 
-mkdir -p "$PLAYCAP_DIR"
+mkdir -p "$PLAYCAP_DIR" "$WORK/bin"
+printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$TEST_SESSION"' > "$WORK/bin/osascript"
+chmod +x "$WORK/bin/osascript"
+export PATH="$WORK/bin:$PATH"
 
 # Fake game binaries (self-compiled; copies of system binaries get AMFI-killed).
 # "active" fakes spin the CPU (= real gameplay), "idle" fakes just sleep
@@ -304,7 +306,31 @@ TEST_HID_IDLE_NS=""
 expect_no_charge "known other app in front with missing input/window signals" not-frontmost
 stop_all
 
-echo "=== Test 14: uninstall log retention ==="
+echo "=== Test 14: a stalled console probe falls back to CPU ==="
+printf '%s\n' '#!/bin/bash' \
+  'touch "$PLAYCAP_DIR/probe-ran"; printf "1|unknown|no|yes|Partial\n"; exec /bin/sleep 12' \
+  > "$WORK/bin/launchctl"
+chmod +x "$WORK/bin/launchctl"
+write_config
+printf 'date=%s\nused=7200\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+start_active RobloxPlayer; RB_PID=$LAST_PID
+SECONDS=0
+(
+  id() { if [ "$#" = 1 ] && [ "$1" = "-u" ]; then echo 0; else command id "$@"; fi; }
+  export -f id
+  bash "$MON"
+)
+elapsed=$SECONDS
+check "hanging child-session diagnostic returns before the command's own sleep (elapsed: ${elapsed}s)" \
+  "$([ -e "$PLAYCAP_DIR/probe-ran" ] && [ "$elapsed" -lt 8 ]; echo $?)"
+check "timed-out session is unknown; CPU fallback charges the tick and enforces the limit" \
+  "$(! kill -0 "$RB_PID" 2>/dev/null &&
+     [ "$(get_state used)" = "7230" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu-fallback ended=daily-limit$'; echo $?)"
+stop_all
+rm -f "$WORK/bin/launchctl"
+
+echo "=== Test 15: uninstall log retention ==="
 UNINSTALL_DATA="$WORK/uninstall-data"
 mkdir -p "$UNINSTALL_DATA"
 touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log"

@@ -1,7 +1,40 @@
 # Shared process matching and activity sampling for monitor.sh and ctl.sh.
 
 probe_timeout() {
-
+  # Only the supervisor writes to the tick's stdout, even if a descendant
+  # escapes the process group and keeps the probe's private pipe open.
+  /usr/bin/perl -e '
+    use POSIX qw(setpgid _exit);
+    pipe(my $in, my $out) or exit 1;
+    my $pid = fork();
+    defined($pid) or exit 1;
+    if (!$pid) {
+      defined(setpgid(0, 0)) or _exit(1);
+      close $in;
+      open(STDOUT, ">&", $out) or _exit(1);
+      close $out;
+      exec @ARGV or _exit(1);
+    }
+    close $out;
+    setpgid($pid, $pid);
+    sub abort_probe {
+      kill "KILL", -$pid, $pid;
+      _exit(1);
+    }
+    $SIG{ALRM} = \&abort_probe;
+    alarm 3;
+    my $result = "";
+    while (1) {
+      my $size = sysread($in, my $chunk, 4096);
+      abort_probe() unless defined($size);
+      last unless $size;
+      $result .= $chunk;
+      abort_probe() if length($result) > 16384;
+    }
+    waitpid($pid, 0) == $pid && $? == 0 or exit 1;
+    alarm 0;
+    print $result;
+  ' -- "$@" </dev/null
 }
 
 collect_pids() {
@@ -61,8 +94,8 @@ sample_session() {
       return [pid, locked, visible, saver, name].join("|");
     }'
   case "$(id -u)" in
-    "$target_uid") osascript -l JavaScript -e "$js" "$target_uid" ;;
-    0) launchctl asuser "$target_uid" sudo -n -u "#$target_uid" \
+    "$target_uid") probe_timeout osascript -l JavaScript -e "$js" "$target_uid" ;;
+    0) probe_timeout launchctl asuser "$target_uid" sudo -n -u "#$target_uid" \
          /usr/bin/osascript -l JavaScript -e "$js" "$target_uid" ;;
     *) return 1 ;;
   esac
