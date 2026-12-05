@@ -304,6 +304,32 @@ TEST_HID_IDLE_NS=""
 expect_no_charge "known other app in front with missing input/window signals" not-frontmost
 stop_all
 
+echo "=== Test 14: uninstall log retention ==="
+UNINSTALL_DATA="$WORK/uninstall-data"
+mkdir -p "$UNINSTALL_DATA"
+touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log"
+run_uninstall() (
+  id() { echo 0; }
+  launchctl() { :; }
+  rm() {
+    local arg
+    for arg; do
+      case "$arg" in
+        '/Library/Application Support/PlayCap'*) command rm -rf -- "$UNINSTALL_DATA${arg#'/Library/Application Support/PlayCap'}" ;;
+      esac
+    done
+  }
+  export -f id launchctl rm
+  export UNINSTALL_DATA
+  bash "$REPO/scripts/uninstall.sh" "$@"
+)
+run_uninstall | grep -q 'Diagnostic logs removed; usage history kept'
+check "default uninstall reports diagnostic log cleanup and usage history retention" "$?"
+check "default uninstall removes both play logs and keeps usage history" \
+  "$([ ! -e "$UNINSTALL_DATA/play.log" ] && [ ! -e "$UNINSTALL_DATA/play.log.1" ] &&
+     [ -f "$UNINSTALL_DATA/usage.log" ]; echo $?)"
+run_uninstall --purge >/dev/null
+check "purge removes the entire support directory" "$([ ! -e "$UNINSTALL_DATA" ]; echo $?)"
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
 [ "$fail" = "0" ]

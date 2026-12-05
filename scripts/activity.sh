@@ -1,5 +1,9 @@
 # Shared process matching and activity sampling for monitor.sh and ctl.sh.
 
+probe_timeout() {
+
+}
+
 collect_pids() {
   local target_uid="$1" patterns="$2" pat pid name
   local -a items
