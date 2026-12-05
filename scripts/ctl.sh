@@ -29,7 +29,7 @@ Usage: playcap <command>
   set-weekday <min>      Set weekday daily limit (minutes)
   set-weekend <min>      Set weekend daily limit (minutes)
   set-curfew <HH:MM> <HH:MM>   Set allowed time window (start end)
-  set-input-idle <sec>   Set the recent-input window (default 120 seconds)
+  set-input-idle <sec>   Set the recent-input window (minimum 30, default 120 seconds)
   set-targets <patterns> Comma-separated process name patterns (e.g. roblox,minecraft)
   set-lang <auto|ja|en>  Notification language
   add-bonus <min>        Extend today's limit (auto-resets tomorrow)
@@ -104,7 +104,7 @@ case "$cmd" in
     targets=$(get targets "$CONFIG");           targets=${targets:-roblox}
     lang=$(get lang "$CONFIG");                 lang=${lang:-auto}
     cpu_th=$(get cpu_threshold "$CONFIG");      cpu_th=${cpu_th:-5}
-    idle_limit=$(normalize_idle_limit "$(get input_idle_sec "$CONFIG")")
+    idle_limit=$(parse_idle_limit "$(get input_idle_sec "$CONFIG")") || idle_limit=120
     read_today_state
     dow=$(date +%u)
     if [ "$dow" -ge 6 ]; then limit_min=$weekend; else limit_min=$weekday; fi
@@ -156,10 +156,10 @@ case "$cmd" in
     echo "Allowed hours set to $2-$3" ;;
   set-input-idle)
     need_write
-    case "${2:-}" in
-      ''|*[!0-9]*|??????????*) echo "Error: input idle must be 0–999999999 seconds" >&2; exit 1 ;;
-    esac
-    idle_limit=$(normalize_idle_limit "$2")
+    idle_limit=$(parse_idle_limit "${2:-}") || {
+      echo "Error: input idle must be 30–999999999 seconds" >&2
+      exit 1
+    }
     set_key "$CONFIG" input_idle_sec "$idle_limit"
     echo "Input idle set to $idle_limit seconds" ;;
   set-targets)

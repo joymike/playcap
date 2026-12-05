@@ -194,7 +194,7 @@ check "PlayCapPanel neither counted nor killed (used=$used, alive=$alive)" \
   "$([ "$used" = "0" ] && [ "$alive" = "0" ]; echo $?)"
 stop_all
 
-echo "=== Test 9b: idle tray-resident process is neither counted nor killed ==="
+echo "=== Test 9b: idle tray-resident process is not counted but limits still apply ==="
 rm -f "$PLAYCAP_DIR/state"
 write_config
 start_idle RobloxPlayer; TRAY_PID=$LAST_PID
@@ -206,15 +206,15 @@ check "idle process: not counted, stays alive (used=$used, alive=$alive)" \
   "$([ "$used" = "0" ] && [ "$alive" = "0" ]; echo $?)"
 tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$TRAY_PID .*charged_sec=0 rule=cpu-fallback-idle ended=none$"
 check "idle tray tick is logged without a charge" "$?"
-# Even over the limit an idle process is left alone (prevents kill/notify spam
-# when the tray process would respawn all evening)
+# Reaching the limit blocks the process even when the tick isn't chargeable.
 printf 'date=%s\nused=99999\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
 bash "$MON"
 used=$(get_state used)
 kill -0 "$TRAY_PID" 2>/dev/null
 alive=$?
-check "idle process over limit: untouched (used=$used, alive=$alive)" \
-  "$([ "$used" = "99999" ] && [ "$alive" = "0" ]; echo $?)"
+check "idle process over limit: killed without charge (used=$used, alive=$alive)" \
+  "$([ "$used" = "99999" ] && [ "$alive" != "0" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=0 rule=cpu-fallback-idle ended=daily-limit$'; echo $?)"
 stop_all
 
 echo "=== Test 10: ctl.sh commands ==="
@@ -310,6 +310,7 @@ stop_all
 
 echo "=== Test 14: a stalled console probe falls back to CPU ==="
 printf '%s\n' '#!/bin/bash' \
+  '[ "$8" = "-l" ] || exit 0' \
   'touch "$PLAYCAP_DIR/probe-ran"; printf "1|unknown|no|yes|Partial\n"; exec /bin/sleep 12' \
   > "$WORK/bin/launchctl"
 chmod +x "$WORK/bin/launchctl"
@@ -365,6 +366,33 @@ printf 'date=%s\nused=60\nbonus=0\nwarned=1\n' "$(date +%F)" > "$PLAYCAP_DIR/sta
 TEST_BONUS_CTL="$CTL" bash "$MON"
 check "idle tick keeps a bonus added while the session was being sampled" \
   "$([ "$(get_state used)" = "60" ] && [ "$(get_state bonus)" = "1800" ]; echo $?)"
+
+echo "=== Test 17: input idle range and uncharged curfew enforcement ==="
+write_config
+bash "$CTL" set-input-idle 30 >/dev/null &&
+  grep -q '^input_idle_sec=30$' "$PLAYCAP_DIR/config"
+check "set-input-idle accepts the minimum of 30 seconds" "$?"
+for invalid in 0 29; do
+  bash "$CTL" set-input-idle "$invalid" >/dev/null 2>&1
+  check "set-input-idle rejects $invalid seconds" "$([ "$?" != 0 ]; echo $?)"
+done
+write_config input_idle_sec=0
+rm -f "$PLAYCAP_DIR/state"
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
+TEST_HID_IDLE_NS=60000000000
+bash "$CTL" status --raw | grep -q '^input_idle_sec=120$'
+check "status falls back to 120 seconds for an invalid config value" "$?"
+bash "$MON"
+check "monitor also falls back to 120 seconds (60-second-old input charges)" \
+  "$([ "$(get_state used)" = "30" ]; echo $?)"
+sed -i '' 's/^allowed_end=.*/allowed_end=00:00/' "$PLAYCAP_DIR/config"
+TEST_HID_IDLE_NS=121000000000
+bash "$MON"
+check "curfew kills a game even when old input prevents charging" \
+  "$(! kill -0 "$RB_PID" 2>/dev/null && [ "$(get_state used)" = "30" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=0 rule=input-idle ended=curfew$'; echo $?)"
+stop_all
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="

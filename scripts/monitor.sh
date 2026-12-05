@@ -85,7 +85,8 @@ if [ -n "$pidlist" ]; then
      printf "%s%s:%s", sep, $0, pid; sep=","}')
 fi
 active=0
-sample_activity "$uid" "$pidlist" "$(normalize_idle_limit "$input_idle_sec")" "$cpu_threshold" && active=1
+idle_limit=$(parse_idle_limit "$input_idle_sec") || idle_limit=120
+sample_activity "$uid" "$pidlist" "$idle_limit" "$cpu_threshold" && active=1
 if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
   last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
 fi
@@ -118,22 +119,14 @@ save_state() {
   chmod 644 "$STATE" 2>/dev/null
 }
 
-if [ "$active" = 0 ]; then
+if [ -z "$pids" ]; then
   save_state
   exit 0
 fi
 
-used=$(( used + TICK ))
-charged_sec=$TICK
-
-# ---- language resolution (auto = target user's macOS locale) ----
-if [ "$lang" = "auto" ]; then
-  if [ "$(id -u)" = "$uid" ]; then
-    loc=$(defaults read -g AppleLocale 2>/dev/null || echo "en")
-  else
-    loc=$(launchctl asuser "$uid" sudo -u "$target_user" defaults read -g AppleLocale 2>/dev/null || echo "en")
-  fi
-  case "$loc" in ja*) lang="ja" ;; *) lang="en" ;; esac
+if [ "$active" = 1 ]; then
+  used=$(( used + TICK ))
+  charged_sec=$TICK
 fi
 
 msg() { # $1 = message key
@@ -157,12 +150,21 @@ msg() { # $1 = message key
 }
 
 notify() { # $1 = message key
-  local text
+  local text loc
+  if [ "$lang" = "auto" ]; then
+    if [ "$(id -u)" = "$uid" ]; then
+      loc=$(probe_timeout defaults read -g AppleLocale 2>/dev/null) || loc=en
+    else
+      loc=$(probe_timeout launchctl asuser "$uid" sudo -n -u "$target_user" \
+        defaults read -g AppleLocale 2>/dev/null) || loc=en
+    fi
+    case "$loc" in ja*) lang=ja ;; *) lang=en ;; esac
+  fi
   text=$(msg "$1")
   if [ "$(id -u)" = "$uid" ]; then
-    /usr/bin/osascript -e "display notification \"$text\" with title \"PlayCap\" sound name \"Glass\"" >/dev/null 2>&1 || true
+    probe_timeout /usr/bin/osascript -e "display notification \"$text\" with title \"PlayCap\" sound name \"Glass\"" >/dev/null 2>&1 || true
   else
-    launchctl asuser "$uid" sudo -u "$target_user" \
+    probe_timeout launchctl asuser "$uid" sudo -n -u "$target_user" \
       /usr/bin/osascript -e "display notification \"$text\" with title \"PlayCap\" sound name \"Glass\"" >/dev/null 2>&1 || true
   fi
 }
@@ -181,9 +183,9 @@ end_min=$(hm_to_min "$allowed_end")
 if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
   ended=curfew
   write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
-  notify curfew
   kill_targets
   save_state
+  notify curfew
   exit 0
 fi
 
@@ -200,19 +202,23 @@ remain=$(( limit_sec - used ))
 remain_curfew=$(( (end_min - now_min) * 60 ))
 [ "$remain_curfew" -lt "$remain" ] && remain=$remain_curfew
 
+notice=""
 if [ "$remain" -le 0 ]; then
   ended=daily-limit
-  notify timeup
   kill_targets
-elif [ "$remain" -le 60 ]; then
-  if [ "$warned" -lt 3 ]; then notify min1; warned=3; fi
-elif [ "$remain" -le 300 ]; then
-  if [ "$warned" -lt 2 ]; then notify min5; warned=2; fi
-elif [ "$remain" -le 600 ]; then
-  if [ "$warned" -lt 1 ]; then notify min10; warned=1; fi
-else
-  warned=0   # remaining went back up (e.g. bonus added) -> reset warning stage
+  notice=timeup
+elif [ "$active" = 1 ]; then
+  if [ "$remain" -le 60 ]; then
+    if [ "$warned" -lt 3 ]; then notice=min1; warned=3; fi
+  elif [ "$remain" -le 300 ]; then
+    if [ "$warned" -lt 2 ]; then notice=min5; warned=2; fi
+  elif [ "$remain" -le 600 ]; then
+    if [ "$warned" -lt 1 ]; then notice=min10; warned=1; fi
+  else
+    warned=0   # remaining went back up (e.g. bonus added) -> reset warning stage
+  fi
 fi
 
 save_state
+[ -z "$notice" ] || notify "$notice"
 exit 0

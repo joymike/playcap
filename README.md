@@ -63,7 +63,7 @@ last input time (not what was typed or clicked), charged seconds and counting ru
 `ended` distinguishes the daily limit from curfew, which also gets a separate event.
 The logs stay on the Mac and rotate at 2 MiB, keeping one previous file.
 
-The recent-input window is 120 seconds by default. Change it with
+The recent-input window is 120 seconds by default, with a minimum of 30 seconds. Change it with
 `sudo playcap set-input-idle 90` (the `input_idle_sec` setting).
 
 ## Install

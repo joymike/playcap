@@ -52,11 +52,14 @@ collect_pids() {
   done | sort -u
 }
 
-normalize_idle_limit() {
+parse_idle_limit() {
+  local seconds
   case "$1" in
-    ''|*[!0-9]*|??????????*) echo 120 ;;
-    *) echo "$(( 10#$1 ))" ;;
+    ''|*[!0-9]*|??????????*) return 1 ;;
   esac
+  seconds=$(( 10#$1 ))
+  [ "$seconds" -ge 30 ] || return 1
+  echo "$seconds"
 }
 
 sample_session() {
