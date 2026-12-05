@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlayCap · Parent dashboard</title>
+<style>
+  :root{color-scheme:light;--ink:#211d35;--muted:#554d69;--paper:#f7f6fb;--line:#e5e0ee;--accent:#5136ad;--soft:#eee8fb;--white:#fff}
+  *{box-sizing:border-box} [hidden]{display:none!important}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+  main{max-width:760px;margin:auto;padding:20px 16px 48px}
+  header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  header{margin-bottom:22px}
+  .brand{font-size:21px;font-weight:800;letter-spacing:-.05em}
+  .mark{display:inline-grid;place-items:center;vertical-align:middle;margin-right:8px;width:32px;height:32px;border-radius:11px;background:var(--accent);color:white;font-size:16px}
+  h1,h2,h3,p{margin:0} h1{font-size:30px;letter-spacing:-.045em;line-height:1.15}
+  h2{font-size:20px;letter-spacing:-.025em} h3{font-size:14px}
+  small,.sub,.empty{color:var(--muted)} .sub{font-size:13px;margin-top:5px}
+  .card{padding:16px;margin-top:14px;border:1px solid var(--line);border-radius:18px;background:var(--white)}
+  .hero{background:linear-gradient(145deg,#25184c,#4a3181);color:white;border:none;padding:19px}
+  .hero .sub{color:#e3d8ff}
+  .eyebrow{text-transform:uppercase;letter-spacing:.12em;font-weight:750;font-size:10px}
+  .metrics{margin:14px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .metrics div{min-width:0}
+  .metrics strong{display:block;font-size:25px;letter-spacing:-.045em;line-height:1.2;font-variant-numeric:tabular-nums}
+  .metrics span{color:#e3d8ff;font-size:12px}
+  progress{display:block;width:100%;height:8px;border:0;border-radius:10px;overflow:hidden;background:#665397}
+  progress::-webkit-progress-bar{background:#665397} progress::-webkit-progress-value{background:#d5bbff}
+  progress::-moz-progress-bar{background:#d5bbff}
+  button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:white;padding:9px 11px;min-height:42px}
+  button{cursor:pointer;font-weight:650}
+  button:hover:not(:disabled){border-color:var(--accent)} button:disabled{opacity:.48;cursor:default}
+  :focus-visible{outline:3px solid #9c74da;outline-offset:2px}
+  .primary{background:var(--accent);color:white;border-color:var(--accent)} .soft{background:var(--soft);color:#42277c}
+  .actions{display:grid;grid-template-columns:repeat(6,1fr);gap:7px;margin-top:11px}
+  .actions button{grid-column:span 2;font-size:13px;padding-inline:5px}
+  .actions button:nth-child(n+4){grid-column:span 3}
+  .pill{display:inline-block;border-radius:99px;padding:4px 8px;background:var(--soft);color:#42277c;font-size:11px;font-weight:750;text-align:center}
+  .hero .pill{background:#e7daff;color:#301968;flex-shrink:0}
+  .good{background:#e0f3eb;color:#14543b} .warn{background:#fce7db;color:#862f16}
+  .timeline,.commands,.history{list-style:none;margin:9px 0 0;padding:0}
+  .timeline li,.commands li,.history li{padding:9px 0;border-top:1px solid #efecf4}
+  .timeline li{display:grid;grid-template-columns:66px minmax(0,1fr) auto;gap:8px;align-items:start}
+  .timeline li.empty{display:block}
+  .timeline time{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);padding-top:2px}
+  .timeline strong,.timeline small{display:block;overflow-wrap:anywhere}
+  .timeline .ended{display:block;margin-top:3px;color:#862f16;font-size:12px;font-weight:700}
+  #more{margin-top:10px;width:100%} .notice{margin-top:8px;font-size:13px;color:var(--muted)}
+  #error:not(:empty){padding:9px 12px;background:#fce7db;border-radius:10px;color:#862f16;margin-bottom:10px}
+  form label{display:grid;gap:4px;margin:12px 0} form button{width:100%}
+  .link-button{margin-top:4px;background:none;border:0;color:var(--accent);text-decoration:underline}
+  #device-row{margin-bottom:10px} #device{max-width:65%}
+  #timeline-head{flex-wrap:wrap} #day{font-size:13px}
+  @media(min-width:620px){main{padding-inline:24px}.card{padding:20px}.hero{padding:24px}.timeline li{grid-template-columns:90px minmax(0,1fr) auto}}
+</style>
+<main>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">◷</span>PlayCap</div>
+    <span id="demo" class="pill" hidden>Demo · sample data</span>
+    <button id="logout" hidden>Sign out</button>
+  </header>
+  <p id="error" role="alert"></p>
+  <section id="login" class="card" hidden>
+    <h1>Parent sign-in</h1>
+    <p class="sub">Sign in with your parent account to see activity and manage today’s limits.</p>
+    <form id="signin">
+      <label>Email <input id="email" type="email" autocomplete="username" required></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Sign in</button>
+      <button id="forgot" type="button" class="link-button">Forgot password?</button>
+      <p id="reset-note" class="notice" role="status"></p>
+    </form>
+  </section>
+  <section id="password-setup" class="card" hidden>
+    <h1>Set your password</h1>
+    <p class="sub">Choose a password for your PlayCap parent account.</p>
+    <form id="set-password">
+      <label>New password <input id="new-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="primary">Save password</button>
+    </form>
+  </section>
+  <div id="dashboard" hidden>
+    <div id="device-row" class="row" hidden><label for="device">Child’s Mac</label><select id="device"></select></div>
+    <section class="card hero" aria-labelledby="today">
+      <div class="row">
+        <div><p class="eyebrow">Mac’s local time</p><h1 id="today">Today’s play</h1></div>
+        <span id="status" class="pill">Waiting for Mac</span>
+      </div>
+      <div class="metrics">
+        <div><strong id="used">—</strong><span>Used</span></div>
+        <div><strong id="limit">—</strong><span>Daily cap</span></div>
+        <div><strong id="left">—</strong><span>Remaining</span></div>
+      </div>
+      <progress id="progress" aria-label="Share of daily cap used" value="0" max="1"></progress>
+      <p id="last" class="sub">Waiting for the first report.</p>
+    </section>
+    <section class="card" aria-labelledby="controls">
+      <h2 id="controls">Parent controls</h2>
+      <p class="sub">Changes reset at midnight on the Mac. Curfew stays on.</p>
+      <div class="actions">
+        <button class="soft" data-action="bonus_minutes" data-minutes="15" disabled>+15 min</button>
+        <button class="soft" data-action="bonus_minutes" data-minutes="30" disabled>+30 min</button>
+        <button class="soft" data-action="bonus_minutes" data-minutes="60" disabled>+60 min</button>
+        <button data-action="disable_limit_today" disabled>Pause daily cap</button>
+        <button data-action="restore_limit" disabled>Restore daily cap</button>
+      </div>
+      <p id="command-note" class="notice" role="status"></p>
+      <ul id="commands" class="commands" aria-label="Recent requests"></ul>
+    </section>
+    <section class="card" aria-labelledby="timeline-title">
+      <div id="timeline-head" class="row">
+        <h2 id="timeline-title">Activity timeline</h2>
+        <select id="day" aria-label="Activity date"></select>
+      </div>
+      <p class="sub">One sample about every 30 seconds while the Mac is awake. A gap means no report, not zero play.</p>
+      <ul id="ticks" class="timeline"></ul>
+      <button id="more" hidden>Show older samples</button>
+    </section>
+    <section class="card" aria-labelledby="history-title">
+      <h2 id="history-title">Daily history</h2>
+      <p class="sub">Last report for up to 14 recorded days.</p>
+      <ul id="history" class="history"></ul>
+    </section>
+  </div>
+</main>
+<script>
+  const config = {
+    url: 'https://zubhicpyijwppqzwjbni.supabase.co',
+    key: 'sb_publishable_OnmI-ofUbeWsebgC5pqvkw_EKPSKkZn'
+  };
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"
+  integrity="sha384-2zrRDgDHSYB/GN3nFW3fsZXoxEhKIr3N2h63Tc6DEOB9JJdFIu8xMJT2Cph/gBil" crossorigin="anonymous" defer></script>
+<script>
+  const byId = id => document.getElementById(id);
+  const buttons = [...document.querySelectorAll('[data-action]')];
+  const demo = new URLSearchParams(location.search).get('demo') === '1';
+  const statusNames = {idle:'Not playing', playing:'Playing', blocked:'Daily cap reached',
+    curfew:'Curfew', 'limit-off':'Daily cap paused', disabled:'PlayCap disabled'};
+  const ruleNames = {
+    'recent-input':'Visible game, recent input', 'input-idle':'No recent input',
+    'not-running':'Game not running', 'not-frontmost':'Game not frontmost',
+    'no-visible-window':'No visible game window', 'screen-locked':'Screen locked',
+    screensaver:'Screensaver active', 'not-console-user':'Different console user',
+    'cpu-fallback':'Used CPU fallback: activity probe unavailable',
+    'cpu-fallback-idle':'CPU fallback: no game activity',
+    'not-configured':'No monitored user configured', disabled:'PlayCap disabled'
+  };
+  const endNames = {'daily-limit':'Ended: daily cap reached', curfew:'Ended: outside allowed hours'};
+  const actions = {disable_limit_today:'Pause daily cap', restore_limit:'Restore daily cap'};
+  const duration = seconds => seconds < 60 ? seconds + 's' :
+    Math.floor(seconds / 60) + 'm' + (seconds % 60 ? ' ' + seconds % 60 + 's' : '');
+  const clock = (date, offset) => new Date(Date.parse(date) + offset * 60000).toISOString().slice(11,19);
+  function item(tag, value, className) {
+    const el = document.createElement(tag);
+    el.textContent = value;
+    if (className) el.className = className;
+    return el;
+  }
+  const pageSize = 80;
+  let api, deviceId, current, day, records = [], loading = false, sending = false, generation = 0, overview = 0;
+  let needsPassword = false;
+  const demoDay = '2026-10-22';
+  const demoBase = {local_day:demoDay, sampled_at:demoDay + 'T19:42:30Z', utc_offset_min:-420,
+    used_sec:3600, limit_sec:3600, limit_off:false, status:'blocked'};
+  const demoDays = [demoBase, {...demoBase, local_day:'2026-10-21', used_sec:2820},
+    {...demoBase, local_day:'2026-10-20', used_sec:1980}];
+  const demoRows = [
+    ['12:42:30','Roblox',12,30,'recent-input','daily-limit',3600],
+    ['12:42:00','Safari',17,0,'not-frontmost','none',3570],
+    ['12:41:30','Roblox',158,0,'input-idle','none',3570],
+    ['12:41:00','Roblox',128,0,'input-idle','none',3570],
+    ['12:40:30','Roblox',98,30,'recent-input','none',3570],
+    ['12:40:00','Finder',68,0,'not-running','none',3540]
+  ].map(([time,front_app,idle_sec,charged_sec,rule,ended,used_sec]) =>
+    ({sampled_at:demoDay+'T'+time+'-07:00',utc_offset_min:-420,front_app,idle_sec,charged_sec,rule,ended,used_sec}));
+  const demoCommands = [{action:'bonus_minutes',minutes:15,local_day:demoDay,result:'applied'}];
+
+  function setError(message = '') { byId('error').textContent = message; }
+  function data(result) {
+    if (result.error) throw result.error;
+    return result.data;
+  }
+  function canSend() {
+    return current && (demo || current.local_day ===
+      new Date(Date.now() + current.utc_offset_min * 60000).toISOString().slice(0,10));
+  }
+  function setControls() {
+    buttons.forEach(button => button.disabled = sending || !canSend());
+  }
+  function renderSummary() {
+    const stale = current && !demo && Date.now() - Date.parse(current.sampled_at) > 120000;
+    const uncapped = current && (current.status === 'disabled' || current.limit_off);
+    byId('today').textContent = current && !canSend() ? 'Last reported day' : 'Today’s play';
+    byId('status').textContent = current ? statusNames[current.status] : 'Waiting for Mac';
+    byId('used').textContent = current ? duration(current.used_sec) : '—';
+    byId('limit').textContent = current ? (uncapped ? 'Off' : duration(current.limit_sec)) : '—';
+    byId('left').textContent = current && !uncapped ? duration(Math.max(0,current.limit_sec-current.used_sec)) : '—';
+    byId('progress').hidden = !current || uncapped;
+    byId('progress').value = current ? Math.min(1,current.used_sec / Math.max(1,current.limit_sec)) : 0;
+    byId('last').textContent = current
+      ? (stale ? 'Last known · ' : 'Last report · ') + current.local_day + ' ' + clock(current.sampled_at,current.utc_offset_min)
+      : 'Waiting for the first report.';
+    setControls();
+  }
+  function renderDays(days) {
+    if (!days.some(row => row.local_day === day)) day = days[0]?.local_day;
+    const select = byId('day');
+    select.replaceChildren(...days.map(row => new Option(row.local_day,row.local_day)));
+    if (day) select.value = day;
+    select.disabled = !day;
+    byId('history').replaceChildren(...days.map(row => {
+      const line = item('li','','row');
+      line.append(item('span',row.local_day),item('strong',duration(row.used_sec) + ' used'));
+      return line;
+    }));
+    if (!days.length) byId('history').append(item('li','No reports yet.','empty'));
+  }
+  function renderCommands(commands) {
+    byId('commands').replaceChildren(...commands.map(row => {
+      const line = item('li','','row');
+      const label = actions[row.action] || '+' + row.minutes + ' min';
+      const result = row.result || 'pending';
+      line.append(item('small',label + ' · ' + row.local_day),
+        item('span',({applied:'Applied',expired:'Expired',invalid:'Rejected',pending:'Pending'})[result],
+          'pill ' + (result === 'applied' ? 'good' : /expired|invalid/.test(result) ? 'warn' : '')));
+      return line;
+    }));
+  }
+  function renderTicks(moreAvailable) {
+    byId('ticks').replaceChildren(...records.map(row => {
+      const line = item('li','');
+      const detail = item('div','');
+      detail.append(item('strong',row.front_app === 'unknown' ? 'Front app unknown' : row.front_app),
+        item('small',(ruleNames[row.rule] || row.rule) + ' · ' +
+          (row.idle_sec == null ? 'input age unknown' : 'input ' + duration(row.idle_sec) + ' ago')));
+      if (endNames[row.ended]) detail.append(item('span',endNames[row.ended],'ended'));
+      line.append(item('time',clock(row.sampled_at,row.utc_offset_min)),detail,
+        item('span',row.charged_sec ? '+' + duration(row.charged_sec) : 'Not charged',
+          'pill ' + (row.charged_sec ? 'good' : '')));
+      return line;
+    }));
+    if (!records.length) byId('ticks').append(item('li','No samples for this day.','empty'));
+    byId('more').hidden = !moreAvailable;
+  }
+  async function loadTicks(older = false) {
+    const version = ++generation;
+    let query = day === demoDay && demo ? demoRows : [];
+    if (day && !demo) {
+      let request = api.from('device_ticks')
+        .select('source_id,sampled_at,utc_offset_min,front_app,idle_sec,charged_sec,rule,ended,used_sec')
+        .eq('device_id',deviceId).eq('local_day',day).order('sampled_at',{ascending:false})
+        .order('source_id',{ascending:false}).limit(pageSize + 1);
+      if (older && records.length) {
+        const last = records.at(-1);
+        request = request.or('sampled_at.lt."' + last.sampled_at +
+          '",and(sampled_at.eq."' + last.sampled_at + '",source_id.lt.' + last.source_id + ')');
+      }
+      query = data(await request);
+    }
+    if (version !== generation) return;
+    records = (older ? records : []).concat(query.slice(0,pageSize));
+    renderTicks(query.length > pageSize);
+  }
+  async function refresh(force = false) {
+    if (needsPassword || (loading && !force) || !deviceId) return;
+    const version = ++overview;
+    loading = true;
+    const prevDay = day;
+    try {
+      const [days, commands] = demo ? [demoDays,demoCommands] : (await Promise.all([
+        api.from('daily_summaries').select('*').eq('device_id',deviceId)
+          .order('sampled_at',{ascending:false}).order('local_day',{ascending:false}).limit(14),
+        api.from('commands').select('local_day,action,minutes,result').eq('device_id',deviceId)
+          .order('sequence',{ascending:false}).limit(5)
+      ])).map(data);
+      if (version !== overview) return;
+      const followedCurrentDay = day === current?.local_day;
+      current = days[0];
+      if (followedCurrentDay) day = current?.local_day;
+      renderSummary();
+      renderDays(days);
+      renderCommands(commands);
+      if (force || day !== prevDay || (day === current?.local_day && records.length <= pageSize && !byId('more').disabled)) await loadTicks();
+    } catch {
+      if (version === overview) setError('Could not refresh the dashboard. Check your connection and try again.');
+    } finally { if (version === overview) loading = false; }
+  }
+  function showPasswordForm() {
+    byId('login').hidden = true;
+    byId('dashboard').hidden = true;
+    byId('logout').hidden = false;
+    byId('password-setup').hidden = false;
+  }
+  async function openDashboard() {
+    if (needsPassword) { showPasswordForm(); return; }
+    byId('login').hidden = true;
+    byId('password-setup').hidden = true;
+    byId('logout').hidden = demo;
+    byId('dashboard').hidden = false;
+    const devices = demo ? [{id:'demo',name:'Sample Mac'}] :
+      data(await api.from('devices').select('id,name').order('name'));
+    const select = byId('device');
+    select.replaceChildren(...devices.map(dev => new Option(dev.name,dev.id)));
+    byId('device-row').hidden = devices.length < 2;
+    deviceId = select.value;
+    if (!deviceId) setError('No Mac is registered to this parent account.');
+    await refresh(true);
+  }
+  byId('device').onchange = async event => {
+    deviceId = event.target.value;
+    current = day = undefined;
+    records = [];
+    ++generation;
+    renderSummary(); renderDays([]); renderCommands([]); renderTicks(false);
+    await refresh(true);
+  };
+  byId('day').onchange = async event => {
+    day = event.target.value;
+    records = [];
+    renderTicks(false);
+    try { await loadTicks(); } catch { setError('Could not load samples for this day.'); }
+  };
+  byId('more').onclick = async () => {
+    byId('more').disabled = true;
+    try { await loadTicks(true); } catch { setError('Could not load older samples.'); }
+    finally { byId('more').disabled = false; }
+  };
+  buttons.forEach(button => button.onclick = async () => {
+    if (sending || !canSend()) return;
+    sending = true;
+    setControls();
+    setError();
+    const row = {device_id:deviceId,local_day:current.local_day,action:button.dataset.action,
+      minutes:Number(button.dataset.minutes || 0)};
+    try {
+      if (demo) {
+        if (row.minutes) demoBase.limit_sec += row.minutes * 60;
+        else demoBase.limit_off = row.action === 'disable_limit_today';
+        demoBase.status = demoBase.limit_off ? 'limit-off' : demoBase.limit_sec <= demoBase.used_sec ? 'blocked' : 'idle';
+        demoCommands.unshift({...row,result:'applied'});
+        demoCommands.splice(5);
+      } else data(await api.from('commands').insert(row));
+      byId('command-note').textContent = demo ? 'Demo request applied.' : 'Request queued. The Mac will apply it when it checks in.';
+      await refresh();
+    } catch {
+      setError('Could not confirm the request. Check recent requests before trying again.');
+    } finally { sending = false; setControls(); }
+  });
+  byId('signin').onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.currentTarget.querySelector('button');
+    submit.disabled = true;
+    setError();
+    try {
+      data(await api.auth.signInWithPassword({email:byId('email').value,password:byId('password').value}));
+      byId('password').value = '';
+      await openDashboard();
+    } catch { setError('Could not sign in. Check your credentials and connection.'); }
+    finally { submit.disabled = false; }
+  };
+  byId('forgot').onclick = async () => {
+    const email = byId('email');
+    if (!email.reportValidity()) return;
+    const button = byId('forgot');
+    button.disabled = true;
+    setError();
+    byId('reset-note').textContent = '';
+    try {
+      const redirect = new URL(location.href);
+      redirect.hash = '';
+      data(await api.auth.resetPasswordForEmail(email.value,{redirectTo:redirect.href}));
+      byId('reset-note').textContent = 'If this address has a parent account, check your inbox for a reset link.';
+    } catch { setError('Could not request a password reset. Please try again.'); }
+    finally { button.disabled = false; }
+  };
+  byId('set-password').onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.currentTarget.querySelector('button');
+    const password = byId('new-password');
+    submit.disabled = true;
+    setError();
+    try {
+      data(await api.auth.updateUser({password:password.value}));
+    } catch {
+      setError('Could not save your password. Try a different password or request a new reset link.');
+      return;
+    } finally { submit.disabled = false; }
+    password.value = '';
+    needsPassword = false;
+    try { await openDashboard(); }
+    catch { setError('Password saved, but the dashboard could not load. Try refreshing.'); }
+  };
+  byId('logout').onclick = async () => {
+    try { data(await api.auth.signOut({scope:'local'})); location.reload(); }
+    catch { setError('Could not sign out. Please try again.'); }
+  };
+  window.addEventListener('DOMContentLoaded', async () => {
+    if (demo) {
+      byId('demo').hidden = false;
+      await openDashboard();
+      return;
+    }
+    if (config.url.includes('YOUR-PROJECT') || config.key === 'sb_publishable_OnmI-ofUbeWsebgC5pqvkw_EKPSKkZn') {
+      setError('Dashboard not configured. Add your Supabase URL and public key in index.html, or open ?demo=1.');
+      return;
+    }
+    if (!window.supabase) { setError('Could not load the sign-in library. Check your connection.'); return; }
+    try {
+      const linkType = new URLSearchParams(location.hash.slice(1)).get('type');
+      needsPassword = linkType === 'invite' || linkType === 'recovery';
+      api = window.supabase.createClient(config.url,config.key);
+      api.auth.onAuthStateChange((event,session) => {
+        if (event === 'PASSWORD_RECOVERY' && session) {
+          needsPassword = true;
+          showPasswordForm();
+        }
+      });
+      if (data(await api.auth.getSession()).session) await openDashboard();
+      else {
+        if (needsPassword) setError('This password link has expired. Request a new link below.');
+        needsPassword = false;
+        byId('login').hidden = false;
+      }
+      setInterval(() => refresh(),15000);
+    } catch { setError('Could not load the parent account. Check the dashboard setup and connection.'); }
+  });
+</script>
+</html>
