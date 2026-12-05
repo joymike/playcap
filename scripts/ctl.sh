@@ -33,6 +33,8 @@ Usage: playcap <command>
   set-targets <patterns> Comma-separated process name patterns (e.g. roblox,minecraft)
   set-lang <auto|ja|en>  Notification language
   add-bonus <min>        Extend today's limit (auto-resets tomorrow)
+  remote setup           Set up optional remote reporting and parent controls
+  remote off             Stop remote reporting and command sync
   reset-today            Reset today's usage counter
   set-user <name>        Set the monitored macOS account
 
@@ -108,7 +110,13 @@ case "$cmd" in
     read_today_state
     dow=$(date +%u)
     if [ "$dow" -ge 6 ]; then limit_min=$weekend; else limit_min=$weekday; fi
-    limit_sec=$(( limit_min * 60 + bonus ))
+    remote_bonus=0; limit_off=0
+    if [ "$(get date "$APP_DIR/remote.policy")" = "$today" ]; then
+      remote_bonus=$(get bonus "$APP_DIR/remote.policy"); remote_bonus=${remote_bonus:-0}
+      limit_off=$(get limit_off "$APP_DIR/remote.policy"); limit_off=${limit_off:-0}
+    fi
+    total_bonus=$(( bonus + remote_bonus ))
+    limit_sec=$(( limit_min * 60 + total_bonus ))
     remain_sec=$(( limit_sec - used ))
     [ "$remain_sec" -lt 0 ] && remain_sec=0
     running=0
@@ -124,19 +132,24 @@ case "$cmd" in
     if [ "${2:-}" = "--raw" ]; then
       printf 'enabled=%s\nweekday_limit_min=%s\nweekend_limit_min=%s\nallowed_start=%s\nallowed_end=%s\ntarget_user=%s\ntargets=%s\nlang=%s\ninput_idle_sec=%s\ndate=%s\nused_sec=%s\nbonus_sec=%s\nlimit_today_min=%s\nremain_sec=%s\nrunning=%s\n' \
         "$enabled" "$weekday" "$weekend" "$a_start" "$a_end" "$t_user" "$targets" "$lang" \
-        "$idle_limit" "$today" "$used" "$bonus" "$(( limit_sec / 60 ))" "$remain_sec" "$running"
+        "$idle_limit" "$today" "$used" "$total_bonus" "$(( limit_sec / 60 ))" "$remain_sec" "$running"
+      printf 'daily_limit_off=%s\n' "$limit_off"
     else
       if [ "$enabled" = "1" ]; then state_txt="ON"; else state_txt="OFF"; fi
       if [ "$running" = "1" ]; then run_txt="running"; else run_txt="not running"; fi
       echo "Limits          : $state_txt"
       echo "Monitored user  : ${t_user:-(not set)}"
       echo "Monitored apps  : $targets ($run_txt)"
-      echo "Today           : $(( used / 60 ))min used / $(( limit_sec / 60 ))min limit ($(( remain_sec / 60 ))min left)"
+      if [ "$limit_off" = 1 ]; then
+        echo "Today           : $(( used / 60 ))min used (daily cap off; curfew still applies)"
+      else
+        echo "Today           : $(( used / 60 ))min used / $(( limit_sec / 60 ))min limit ($(( remain_sec / 60 ))min left)"
+      fi
       echo "Limits config   : weekday ${weekday}min / weekend ${weekend}min"
       echo "Allowed hours   : ${a_start}-${a_end}"
       echo "Input idle      : ${idle_limit}s"
       echo "Language        : $lang"
-      [ "$bonus" -gt 0 ] && echo "Today's bonus   : +$(( bonus / 60 ))min"
+      [ "$total_bonus" -gt 0 ] && echo "Today's bonus   : +$(( total_bonus / 60 ))min"
     fi
     ;;
   enable)
@@ -179,6 +192,37 @@ case "$cmd" in
       "$today" "$used" "$(( bonus + $2 * 60 ))" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
     chmod 644 "$STATE" 2>/dev/null
     echo "Extended today's limit by $2 min" ;;
+  remote)
+    if [ "$(id -u)" != 0 ]; then
+      echo "Error: run this command with sudo." >&2
+      exit 1
+    fi
+    case "${2:-}" in
+      setup)
+        printf 'Supabase project URL (https://….supabase.co): '
+        IFS= read -r url || exit 1
+        printf 'Supabase publishable or anon key: '
+        IFS= read -r anon_key || exit 1
+        printf 'Device secret (64 lowercase hex characters): '
+        IFS= read -rs device_secret || exit 1
+        printf '\n'
+        if ! [[ "$url" =~ ^https://[a-z0-9-]+\.supabase\.co$ &&
+                "$anon_key" =~ ^[A-Za-z0-9_.-]+$ &&
+                "$device_secret" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "Error: invalid project URL, key or device secret." >&2
+          exit 1
+        fi
+        umask 077
+        remote_tmp=$(mktemp "$APP_DIR/.remote-XXXXXXXX") || exit 1
+        trap 'rm -f "$remote_tmp"' EXIT
+        printf 'url=%s\nanon_key=%s\ndevice_secret=%s\n' "$url" "$anon_key" "$device_secret" > "$remote_tmp" &&
+          mv -f "$remote_tmp" "$APP_DIR/remote.conf" || exit 1
+        echo "Remote sync configured. Check the dashboard after the next tick." ;;
+      off)
+        rm -f "$APP_DIR/remote.conf" || exit 1
+        echo "Remote sync is off. Previously applied changes still reset at midnight." ;;
+      *) usage; exit 1 ;;
+    esac ;;
   reset-today)
     need_write
     read_today_state

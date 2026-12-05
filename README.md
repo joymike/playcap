@@ -61,10 +61,19 @@ To see why time was used, run `sudo tail -n 40 "/Library/Application Support/Pla
 Each tick shows the time, matched process names/PIDs, sampled front app, approximate
 last input time (not what was typed or clicked), charged seconds and counting rule.
 `ended` distinguishes the daily limit from curfew, which also gets a separate event.
-The logs stay on the Mac and rotate at 2 MiB, keeping one previous file.
+The logs rotate at 2 MiB, keeping one previous file. They stay on the Mac unless
+you opt in to remote reporting.
 
 The recent-input window is 120 seconds by default, with a minimum of 30 seconds. Change it with
 `sudo playcap set-input-idle 90` (the `input_idle_sec` setting).
+
+## Remote dashboard (optional)
+
+From a phone or another computer, check how much play was counted and why,
+see daily history, or give 15, 30 or 60 extra minutes. You can also pause the
+daily cap for the rest of the Mac’s day and restore it early; curfew still applies.
+The feature is off by default and uses your own Supabase project when enabled.
+[Set up the parent dashboard](remote/README.md).
 
 ## Install
 
@@ -103,4 +112,4 @@ prebuilt, tested, with an illustrated setup guide (English/Japanese) and email s
 
 MIT
 
-- Privacy: [PRIVACY.md](PRIVACY.md) (100% offline, zero telemetry) / Terms: [TERMS.md](TERMS.md)
+- Privacy: [PRIVACY.md](PRIVACY.md) (offline by default, no telemetry) / Terms: [TERMS.md](TERMS.md)

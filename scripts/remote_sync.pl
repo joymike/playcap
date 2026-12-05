@@ -1,0 +1,159 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use Encode qw(decode_utf8);
+use Fcntl qw(:mode);
+use File::Temp qw(tempfile);
+use IPC::Open2;
+use JSON::PP qw(encode_json decode_json);
+use POSIX qw(strftime);
+
+my $dir = $ENV{PLAYCAP_DIR} // '/Library/Application Support/PlayCap';
+exit 0 if $> != 0 && !defined $ENV{PLAYCAP_DIR};
+umask 0077;
+
+sub read_keys {
+    my ($path, $mode) = @_;
+    open my $fh, '<', $path or return ();
+    my @info = stat $fh;
+    return () unless @info && S_ISREG($info[2]) &&
+        ($info[2] & 07777) == ($mode // 0600) && $info[4] == $>;
+    my %keys;
+    while (<$fh>) {
+        chomp;
+        my ($key, $value) = split /=/, $_, 2;
+        $keys{$key} = $value if defined $value;
+    }
+    return %keys;
+}
+
+sub write_keys {
+    my ($file, $mode, %keys) = @_;
+    my ($fh, $path) = tempfile('.remote-XXXXXXXX', DIR => $dir);
+    my $ok = print {$fh} map { "$_=$keys{$_}\n" } sort keys %keys;
+    $ok = close($fh) && $ok;
+    return 1 if $ok && chmod($mode, $path) && rename $path, "$dir/$file";
+    unlink $path;
+    return;
+}
+
+my %config = read_keys("$dir/remote.conf");
+exit 0 unless ($config{url} // '') =~ m{\Ahttps://[a-z0-9-]+\.supabase\.co\z}
+    && ($config{anon_key} // '') =~ /\A[A-Za-z0-9_.-]+\z/
+    && ($config{device_secret} // '') =~ /\A[0-9a-f]{64}\z/;
+
+sub rpc {
+    my ($name, %body) = @_;
+    $body{device_secret} = $config{device_secret};
+    local $SIG{PIPE} = 'IGNORE';
+    my $pid = open2(my $out, my $in, 'curl', '--disable', '--fail', '--silent',
+        '--connect-timeout', '4', '--max-time', '8', '--max-filesize', '65536',
+        '--header', "apikey: $config{anon_key}", '--header', 'Content-Type: application/json',
+        '--data-binary', '@-', "$config{url}/rest/v1/rpc/$name");
+    my $ok = print {$in} encode_json(\%body);
+    $ok = close($in) && $ok;
+    my $response = do { local $/; <$out> };
+    close $out;
+    waitpid $pid, 0;
+    return $ok && $? == 0 ? ($response // '') : undef;
+}
+
+sub sync_command {
+    my $response = rpc('device_fetch_commands');
+    return unless defined $response;
+    my $commands = eval { decode_json($response) };
+    return unless ref($commands) eq 'ARRAY' && @$commands == 1 && ref($commands->[0]) eq 'HASH';
+    my $command = $commands->[0];
+    my $id = $command->{id} // '';
+    return unless $id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/;
+    my %policy = read_keys("$dir/remote.policy", 0644);
+    if (($policy{id} // '') ne $id) {
+        my $today = strftime('%Y-%m-%d', localtime);
+        my $day = $command->{local_day} // '';
+        my $action = $command->{action} // '';
+        my $minutes = $command->{minutes} // '';
+        my $outcome = 'invalid';
+        if ($day =~ /\A\d{4}-\d\d-\d\d\z/ &&
+            (($action eq 'bonus_minutes' && $minutes =~ /\A(?:15|30|60)\z/) ||
+             ($action =~ /\A(?:disable_limit_today|restore_limit)\z/ && $minutes eq '0'))) {
+            $outcome = $day eq $today ? 'applied' : 'expired';
+        }
+        if ($outcome eq 'applied') {
+            if (($policy{date} // '') ne $today) {
+                @policy{qw(date bonus limit_off)} = ($today, 0, 0);
+            }
+            if ($action eq 'bonus_minutes') { $policy{bonus} += $minutes * 60 }
+            else { $policy{limit_off} = $action eq 'disable_limit_today' ? 1 : 0 }
+        }
+        @policy{qw(id outcome)} = ($id, $outcome);
+        return unless write_keys('remote.policy', 0644, %policy);
+    }
+    rpc('device_ack_command', command_id => $id, outcome => $policy{outcome});
+}
+
+sub front_app {
+    my ($value) = @_;
+    if ($value =~ s/\A\$'(.*)'\z/$1/) {
+        $value =~ s/\\(?:([0-7]{1,3})|x([0-9a-fA-F]{1,2})|(.))/
+            defined $1 ? chr(oct($1)) : defined $2 ? chr(hex($2)) :
+            $3 =~ m{['"\\]} ? $3 : ' '/gex;
+    } else {
+        $value =~ s/\\(.)/$1/gs;
+    }
+    $value = decode_utf8($value);
+    $value =~ s/[[:cntrl:]]/ /g;
+    return substr($value, 0, 255);
+}
+
+sub parse_tick {
+    my ($line, $source_id) = @_;
+    return unless $line =~ /\A((\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d)([+-])(\d\d)(\d\d)
+        \ used_sec=(\d+)\ limit_sec=(\d+)\ limit_off=([01])\ status=([a-z-]+)\ idle_sec=(\d+|unknown)
+        \ event=tick\ matched=.*?\ front_app=(.*?)\ last_input=\S+
+        \ charged_sec=(\d+)\ rule=([a-z-]+)\ ended=(none|daily-limit|curfew)\n\z/x;
+    return {
+        source_id => $source_id, sampled_at => "$1$3$4:$5", local_day => $2,
+        utc_offset_min => ($3 eq '-' ? -1 : 1) * ($4 * 60 + $5),
+        used_sec => 0+$6, limit_sec => 0+$7, limit_off => $8 eq '1' ? JSON::PP::true : JSON::PP::false,
+        status => $9, idle_sec => $10 eq 'unknown' ? undef : 0+$10,
+        front_app => front_app($11), charged_sec => 0+$12, rule => $13, ended => $14,
+    };
+}
+
+sub sync_ticks {
+    my %cursor = read_keys("$dir/remote.cursor");
+    my @logs;
+    for my $name ('play.log', 'play.log.1') {
+        open my $fh, '<', "$dir/$name" or next;
+        my $inode = (stat $fh)[1];
+        open my $stat, '-|', '/usr/bin/stat', '-f', '%i-%B', "$dir/$name" or next;
+        my $identity = <$stat> // '';
+        close $stat;
+        chomp $identity;
+        next unless $identity =~ /\A$inode-\d+\z/;
+        next if @logs && $logs[0][0] eq $identity;
+        unshift @logs, [$identity, $fh];
+    }
+    while (@logs > 1 && $logs[0][0] ne ($cursor{file} // '') && $logs[1][0] eq ($cursor{file} // '')) {
+        shift @logs;
+    }
+    for my $log (@logs) {
+        my ($identity, $fh) = @$log;
+        my $offset = $identity eq ($cursor{file} // '') ? ($cursor{offset} // 0) : 0;
+        seek $fh, $offset, 0 or return;
+        my @rows;
+        while (my $line = <$fh>) {
+            last unless $line =~ /\n\z/;
+            my $row = parse_tick($line, "$identity-$offset");
+            push @rows, $row if $row;
+            $offset = tell $fh;
+            last if @rows == 250;
+        }
+        return if @rows && !defined rpc('device_push_ticks', rows => \@rows);
+        return unless write_keys('remote.cursor', 0600, file => $identity, offset => $offset);
+        return if @rows == 250;
+    }
+}
+
+sync_command();
+sync_ticks();

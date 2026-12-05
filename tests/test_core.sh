@@ -336,7 +336,8 @@ rm -f "$WORK/bin/launchctl"
 echo "=== Test 15: uninstall log retention ==="
 UNINSTALL_DATA="$WORK/uninstall-data"
 mkdir -p "$UNINSTALL_DATA"
-touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log"
+touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log" \
+  "$UNINSTALL_DATA/remote.conf" "$UNINSTALL_DATA/remote.cursor" "$UNINSTALL_DATA/remote.policy"
 run_uninstall() (
   id() { echo 0; }
   launchctl() { :; }
@@ -357,6 +358,9 @@ check "default uninstall reports diagnostic log cleanup and usage history retent
 check "default uninstall removes both play logs and keeps usage history" \
   "$([ ! -e "$UNINSTALL_DATA/play.log" ] && [ ! -e "$UNINSTALL_DATA/play.log.1" ] &&
      [ -f "$UNINSTALL_DATA/usage.log" ]; echo $?)"
+check "default uninstall removes remote credentials and state" \
+  "$([ ! -e "$UNINSTALL_DATA/remote.conf" ] && [ ! -e "$UNINSTALL_DATA/remote.cursor" ] &&
+     [ ! -e "$UNINSTALL_DATA/remote.policy" ]; echo $?)"
 run_uninstall --purge >/dev/null
 check "purge removes the entire support directory" "$([ ! -e "$UNINSTALL_DATA" ]; echo $?)"
 
@@ -423,6 +427,86 @@ for band in 50:1 55:2 59:3; do
        kill -0 "$RB_PID" 2>/dev/null; echo $?)"
 done
 stop_all
+
+echo "=== Test 19: remote sync ==="
+rm -f "$PLAYCAP_DIR/play.log" "$PLAYCAP_DIR/play.log.1"
+export MOCK_CURL="$WORK/remote"
+mkdir "$MOCK_CURL"
+printf '%s\n' '#!/bin/bash' 'body=$(cat)' 'case "${!#}" in' \
+  '*/device_fetch_commands) cat "$MOCK_CURL/commands" ;;' \
+  '*/device_push_ticks) [ ! -f "$MOCK_CURL/offline" ] || exit 7; printf "%s\n" "$body" >> "$MOCK_CURL/pushes" ;;' \
+  '*/device_ack_command) printf "%s\n" "$body" >> "$MOCK_CURL/acks"; [ ! -f "$MOCK_CURL/noack" ] ;;' \
+  '*) exit 1 ;; esac' > "$WORK/bin/curl"
+chmod +x "$WORK/bin/curl"
+sync_remote() { /usr/bin/perl "$REPO/scripts/remote_sync.pl"; }
+set_command() {
+  printf '[{"id":"00000000-0000-0000-0000-0000000000%s","local_day":"%s","action":"%s","minutes":%s}]\n' \
+    "$1" "$2" "$3" "$4" > "$MOCK_CURL/commands"
+}
+printf 'url=https://test.supabase.co\nanon_key=public\ndevice_secret=%064d\n' 0 > "$PLAYCAP_DIR/remote.conf"
+set_command 01 "$(date +%F)" bonus_minutes 30
+chmod 644 "$PLAYCAP_DIR/remote.conf"
+sync_remote
+check "config with unsafe permissions is ignored" "$([ ! -e "$PLAYCAP_DIR/remote.policy" ]; echo $?)"
+chmod 600 "$PLAYCAP_DIR/remote.conf"
+touch "$MOCK_CURL/noack"
+sync_remote
+sync_remote
+check "lost acknowledgement does not apply bonus twice" \
+  "$(grep -qx 'bonus=1800' "$PLAYCAP_DIR/remote.policy" && [ "$(wc -l < "$MOCK_CURL/acks" | tr -d ' ')" = 2 ]; echo $?)"
+rm "$MOCK_CURL/noack"
+for item in '02 disable_limit_today 0' '03 unknown 0' '04 bonus_minutes 999'; do
+  read -r command_id action minutes <<< "$item"
+  set_command "$command_id" "$(date +%F)" "$action" "$minutes"
+  sync_remote
+done
+check "invalid actions and amounts are acknowledged without changing the cap" \
+  "$(grep -qx 'limit_off=1' "$PLAYCAP_DIR/remote.policy" &&
+     grep -qx 'bonus=1800' "$PLAYCAP_DIR/remote.policy" &&
+     [ "$(grep -c '"outcome":"invalid"' "$MOCK_CURL/acks")" = 2 ]; echo $?)"
+set_command 05 2020-01-01 restore_limit 0
+sync_remote
+check "past-day action expires without removing today's override" \
+  "$(grep -qx 'limit_off=1' "$PLAYCAP_DIR/remote.policy" && tail -n 1 "$MOCK_CURL/acks" | grep -q '"outcome":"expired"'; echo $?)"
+
+write_config
+printf 'date=%s\nused=99999\nbonus=60\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox Player"
+TEST_HID_IDLE_NS=1000000000
+background_tick 20 00
+check "same-day override still charges play and prevents daily-limit termination" \
+  "$(kill -0 "$RB_PID" && [ "$(get_state used)" = 100029 ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'status=limit-off idle_sec=1 .*ended=none$'; echo $?)"
+background_tick 23 59
+check "curfew still terminates during a daily cap override" \
+  "$(! kill -0 "$RB_PID" && tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'status=curfew .*ended=curfew$'; echo $?)" 2>/dev/null
+stop_all
+
+touch "$MOCK_CURL/offline"
+sync_remote
+check "offline upload does not advance cursor" "$([ ! -e "$PLAYCAP_DIR/remote.cursor" ]; echo $?)"
+rm "$MOCK_CURL/offline"
+sync_remote
+sync_remote
+check "successful upload includes usage and decoded app, skips end event and does not replay" \
+  "$(/usr/bin/perl -MJSON::PP -ne '
+    my $rows = decode_json($_)->{rows}; die unless @$rows == 2 && $. == 1;
+    die unless $rows->[0]{front_app} eq "Roblox Player" && $rows->[0]{used_sec} == 100029 &&
+      $rows->[0]{idle_sec} == 1 && $rows->[1]{ended} eq "curfew";
+  ' "$MOCK_CURL/pushes" && [ "$(wc -l < "$MOCK_CURL/pushes" | tr -d ' ')" = 1 ]; echo $?)"
+background_tick 20 00
+mv "$PLAYCAP_DIR/play.log" "$PLAYCAP_DIR/play.log.1"
+background_tick 20 01
+sync_remote
+check "unread rotated and new rows both upload without replaying old rows" \
+  "$([ "$(wc -l < "$MOCK_CURL/pushes" | tr -d ' ')" = 3 ] &&
+     tail -n 2 "$MOCK_CURL/pushes" | /usr/bin/perl -MJSON::PP -ne 'die unless @{decode_json($_)->{rows}} == 1'; echo $?)"
+set_command 06 "$(date +%F)" restore_limit 0
+sync_remote
+check "restore clears only the override, not today's bonus" \
+  "$(grep -qx 'limit_off=0' "$PLAYCAP_DIR/remote.policy" &&
+     grep -qx 'bonus=1800' "$PLAYCAP_DIR/remote.policy"; echo $?)"
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="

@@ -1,0 +1,66 @@
+# Set up the parent dashboard
+
+PlayCap still enforces limits locally when the Mac is offline. This optional
+setup sends diagnostic samples to your own Supabase project. After setup you can
+view them or change today's daily cap from a phone or another computer.
+
+1. **Create a Supabase project.** The free tier is enough to get started. In its
+   SQL Editor, run [supabase.sql](supabase.sql) once. In **Authentication →
+   Users**, create and confirm a parent email/password account. Copy that
+   user's UUID and disable public sign-ups in Authentication settings.
+2. **Register the Mac.** On a computer you control, generate a device secret
+   and print its SHA-256 hash:
+
+   ```sh
+   device_secret=$(openssl rand -hex 32)
+   printf 'Device secret (keep private): %s\n' "$device_secret"
+   printf '%s' "$device_secret" | shasum -a 256
+   ```
+
+   In the project's SQL Editor, substitute the parent UUID and just the
+   64-character hash printed on the second line:
+
+   ```sql
+   insert into public.devices (owner_id, name, secret_hash)
+   values ('PARENT-USER-UUID', 'Child’s Mac', 'DEVICE-SECRET-HASH');
+   ```
+
+   Keep the original secret private for Mac setup; do not paste it into the
+   SQL Editor or include it in the dashboard.
+3. **Enable sync on the child's Mac.** Install/update PlayCap normally, then
+   from the admin account run `sudo playcap remote setup`. Paste the project
+   URL, the **publishable** or legacy **anon** key (never a secret or
+   service-role key), and the device secret when prompted. The device
+   credentials are stored in a root-owned file with mode `0600`.
+4. **Open the dashboard.** Make a copy of [dashboard/index.html](dashboard/index.html)
+   and fill in the project URL and the same public key in its `config` block.
+   Open the file in a browser or host it as a static HTTPS page (for example on
+   GitHub Pages) to reach it from a phone. Only the dashboard shell and public
+   project settings are visible without signing in; usage and commands are
+   restricted to the registered parent's account. Sign in from a device you
+   control, not from the child's browser. The dashboard loads Supabase's
+   browser client from jsDelivr. Open `index.html?demo=1` for sample data with
+   no cloud account.
+
+## Reading the timeline
+
+The timeline reports what the Mac sampled and why each tick did or did not
+count. “No recent input” and “Game not frontmost” are not charged; “Used CPU
+fallback” means the Mac couldn't confirm the normal activity signals and used
+CPU usage instead. An end marker distinguishes the daily cap from curfew.
+A gap is not proof of inactivity: the Mac may have been asleep or offline, and
+only the two most recent local log files are available for retry. Only
+diagnostics recorded after remote setup are uploaded.
+
+Extra time, pausing the daily cap and restoring it apply only on the
+Mac's local day shown on the request. They take effect when the Mac
+checks in (normally within a minute while awake and online). “Pending” means
+the dashboard has not received acknowledgement. An offline request that
+reaches the Mac on a later day expires. Curfew still applies when the daily
+cap is paused, and play continues to be counted. Restoring the cap can end
+play if the cap has already been reached.
+
+Run `sudo playcap remote off` to stop syncing. Previously applied changes
+still expire at midnight. To revoke this Mac's access and delete its uploaded
+data and commands, delete its row in `public.devices` in the Supabase Table
+Editor. Neither stopping sync nor uninstalling deletes cloud data.
