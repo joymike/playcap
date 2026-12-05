@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 use strict;
 use warnings;
+use Digest::SHA qw(sha256_hex);
 use Encode qw(decode_utf8);
 use Fcntl qw(:mode);
 use File::Temp qw(tempfile);
@@ -41,6 +42,7 @@ my %config = read_keys("$dir/remote.conf");
 exit 0 unless ($config{url} // '') =~ m{\Ahttps://[a-z0-9-]+\.supabase\.co\z}
     && ($config{anon_key} // '') =~ /\A[A-Za-z0-9_.-]+\z/
     && ($config{device_secret} // '') =~ /\A[0-9a-f]{64}\z/;
+my $pairing = sha256_hex("$config{url}\n$config{device_secret}\n");
 
 sub rpc {
     my ($name, %body) = @_;
@@ -108,6 +110,7 @@ sub front_app {
 sub parse_tick {
     my ($line, $source_id) = @_;
     return unless $line =~ /\A((\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d)([+-])(\d\d)(\d\d)
+        \ pairing=\Q$pairing\E
         \ used_sec=(\d+)\ limit_sec=(\d+)\ limit_off=([01])\ status=([a-z-]+)\ idle_sec=(\d+|unknown)
         \ event=tick\ matched=.*?\ front_app=(.*?)\ last_input=\S+
         \ charged_sec=(\d+)\ rule=([a-z-]+)\ ended=(none|daily-limit|curfew)\n\z/x;
@@ -122,6 +125,7 @@ sub parse_tick {
 
 sub sync_ticks {
     my %cursor = read_keys("$dir/remote.cursor");
+    %cursor = () unless ($cursor{pairing} // '') eq $pairing;
     my @logs;
     for my $name ('play.log', 'play.log.1') {
         open my $fh, '<', "$dir/$name" or next;
@@ -150,7 +154,7 @@ sub sync_ticks {
             last if @rows == 250;
         }
         return if @rows && !defined rpc('device_push_ticks', rows => \@rows);
-        return unless write_keys('remote.cursor', 0600, file => $identity, offset => $offset);
+        return unless write_keys('remote.cursor', 0600, pairing => $pairing, file => $identity, offset => $offset);
         return if @rows == 250;
     }
 }

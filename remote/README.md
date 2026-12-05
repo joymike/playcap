@@ -50,7 +50,9 @@ fallback” means the Mac couldn't confirm the normal activity signals and used
 CPU usage instead. An end marker distinguishes the daily cap from curfew.
 A gap is not proof of inactivity: the Mac may have been asleep or offline, and
 only the two most recent local log files are available for retry. Only
-diagnostics recorded after remote setup are uploaded.
+diagnostics recorded for the current pairing are uploaded. When transferring
+a Mac to another parent, register a new device secret and rerun setup;
+pending diagnostics from the previous pairing stay on the Mac.
 
 Extra time, pausing the daily cap and restoring it apply only on the
 Mac's local day shown on the request. They take effect when the Mac

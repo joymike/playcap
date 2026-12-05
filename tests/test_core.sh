@@ -508,6 +508,24 @@ check "restore clears only the override, not today's bonus" \
   "$(grep -qx 'limit_off=0' "$PLAYCAP_DIR/remote.policy" &&
      grep -qx 'bonus=1800' "$PLAYCAP_DIR/remote.policy"; echo $?)"
 
+printf '[]\n' > "$MOCK_CURL/commands"
+touch "$MOCK_CURL/offline"
+TEST_SESSION="$$|unknown|yes|no|Old pairing" background_tick 20 02
+sync_remote
+mv "$PLAYCAP_DIR/play.log" "$PLAYCAP_DIR/play.log.1"
+TEST_SESSION="$$|unknown|yes|no|Old pairing after rotation" background_tick 20 03
+sed -i '' "s/^device_secret=.*/device_secret=$(printf '%064d' 1)/" "$PLAYCAP_DIR/remote.conf"
+TEST_SESSION="$$|unknown|yes|no|New pairing" background_tick 20 04
+rm "$MOCK_CURL/offline"
+: > "$MOCK_CURL/pushes"
+sync_remote
+check "re-pairing uploads only samples collected for the new pairing" \
+  "$(/usr/bin/perl -MJSON::PP -ne '
+    my $body = decode_json($_);
+    exit 1 unless $. == 1 && $body->{device_secret} eq sprintf("%064d",1)
+      && @{$body->{rows}} == 1 && $body->{rows}[0]{front_app} eq "New pairing";
+  ' "$MOCK_CURL/pushes" && [ -s "$MOCK_CURL/pushes" ]; echo $?)"
+
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
 [ "$fail" = "0" ]

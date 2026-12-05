@@ -28,6 +28,20 @@ ended=none
 status=disabled
 used=0
 limit_sec=0
+pairing=""
+if [ -r "$APP_DIR/remote.conf" ]; then
+  remote_url=""; remote_secret=""
+  while IFS='=' read -r k v; do
+    case "$k" in
+      url)           remote_url="$v" ;;
+      device_secret) remote_secret="$v" ;;
+    esac
+  done < "$APP_DIR/remote.conf"
+  if [ -n "$remote_url" ] && [ -n "$remote_secret" ]; then
+    pairing=$(printf '%s\n%s\n' "$remote_url" "$remote_secret" | /usr/bin/shasum -a 256)
+    pairing=${pairing%% *}
+  fi
+fi
 
 write_play_log() (
   umask 077
@@ -43,8 +57,8 @@ log_tick() {
   local fields
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
     "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
-  if [ -r "$APP_DIR/remote.conf" ]; then
-    fields="used_sec=$used limit_sec=$limit_sec limit_off=${limit_off:-0} status=$status idle_sec=${idle_sec:-unknown} $fields"
+  if [ -n "$pairing" ]; then
+    fields="pairing=$pairing used_sec=$used limit_sec=$limit_sec limit_off=${limit_off:-0} status=$status idle_sec=${idle_sec:-unknown} $fields"
   fi
   write_play_log "$fields"
 }
