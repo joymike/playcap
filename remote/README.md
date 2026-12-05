@@ -32,15 +32,20 @@ view them or change today's daily cap from a phone or another computer.
    URL, the **publishable** or legacy **anon** key (never a secret or
    service-role key), and the device secret when prompted. The device
    credentials are stored in a root-owned file with mode `0600`.
-4. **Open the dashboard.** Make a copy of [dashboard/index.html](dashboard/index.html)
+4. **Host and open the dashboard.** Make a copy of [dashboard/index.html](dashboard/index.html)
    and fill in the project URL and the same public key in its `config` block.
-   Open the file in a browser or host it as a static HTTPS page (for example on
-   GitHub Pages) to reach it from a phone. Only the dashboard shell and public
-   project settings are visible without signing in; usage and commands are
-   restricted to the registered parent's account. Sign in from a device you
-   control, not from the child's browser. The dashboard loads Supabase's
-   browser client from jsDelivr. Open `index.html?demo=1` for sample data with
-   no cloud account.
+   Host it as a static HTTPS page (for example on GitHub Pages). In Supabase,
+   go to **Authentication → URL Configuration**. Set **Site URL** to the
+   hosted dashboard URL (for example, `https://example.com/playcap/`), and add
+   that URL with `**` appended to **Redirect URLs** (for example,
+   `https://example.com/playcap/**`). Use the hosted dashboard URL, not a
+   local file, for invite and password-reset links to work.
+
+   Only the dashboard shell and public project settings are visible without
+   signing in; usage and commands are restricted to the registered parent's
+   account. Sign in from a device you control, not from the child's browser.
+   The dashboard loads Supabase's browser client from jsDelivr. Open
+   `index.html?demo=1` for sample data with no cloud account.
 
 ## Reading the timeline
 
