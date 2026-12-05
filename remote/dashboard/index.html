@@ -255,12 +255,15 @@
     const prevDay = day;
     try {
       const [days, commands] = demo ? [demoDays,demoCommands] : (await Promise.all([
-        api.from('daily_summaries').select('*').eq('device_id',deviceId).order('local_day',{ascending:false}).limit(14),
+        api.from('daily_summaries').select('*').eq('device_id',deviceId)
+          .order('sampled_at',{ascending:false}).order('local_day',{ascending:false}).limit(14),
         api.from('commands').select('local_day,action,minutes,result').eq('device_id',deviceId)
           .order('sequence',{ascending:false}).limit(5)
       ])).map(data);
       if (version !== overview) return;
+      const followedCurrentDay = day === current?.local_day;
       current = days[0];
+      if (followedCurrentDay) day = current?.local_day;
       renderSummary();
       renderDays(days);
       renderCommands(commands);

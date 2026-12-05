@@ -105,5 +105,27 @@ begin
   exception when insufficient_privilege then null; end;
 end;
 $$;
+
+-- A later UTC sample can have an earlier local date after moving west.
+set local role anon;
+select public.device_push_ticks(repeat('a',64), '[
+  {"source_id":"1-1-2","sampled_at":"2026-04-03T00:05:00+02:00","local_day":"2026-04-03",
+   "utc_offset_min":120,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":30,"limit_sec":3600,"limit_off":false,"status":"playing"},
+  {"source_id":"1-1-3","sampled_at":"2026-04-02T15:10:00-07:00","local_day":"2026-04-02",
+   "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
+   "rule":"recent-input","ended":"none","used_sec":90,"limit_sec":3600,"limit_off":false,"status":"playing"}]');
+set local role authenticated;
+insert into public.commands (device_id,local_day,action,minutes)
+  values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
+do $$
+begin
+  begin
+    insert into public.commands (device_id,local_day,action,minutes)
+      values ('00000000-0000-0000-0000-000000000101','2026-04-03','bonus_minutes',30);
+    raise exception 'old time zone date still accepts commands';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
 rollback;
-\echo PASS: Supabase schema, tick replay, parent RLS and device RPC isolation
+\echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation and timezone rollback

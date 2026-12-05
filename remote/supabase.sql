@@ -75,8 +75,9 @@ create policy own_summaries on public.daily_summaries for select to authenticate
 create policy own_commands on public.commands for select to authenticated
   using (exists (select 1 from public.devices d where d.id = device_id));
 create policy queue_own_commands on public.commands for insert to authenticated
-  with check (local_day = (select max(s.local_day) from public.daily_summaries s
-                           where s.device_id = commands.device_id));
+  with check (local_day = (select s.local_day from public.daily_summaries s
+                           where s.device_id = commands.device_id
+                           order by s.sampled_at desc, s.local_day desc limit 1));
 
 create function public.playcap_device(p_secret text) returns uuid
 language plpgsql security definer set search_path = '' as $$
