@@ -77,6 +77,19 @@ fi
 [ -n "$target_user" ] || exit 0
 uid=$(id -u "$target_user" 2>/dev/null) || exit 0
 
+pids=$(collect_pids "$uid" "$targets")
+pidlist=${pids//$'\n'/,}
+if [ -n "$pidlist" ]; then
+  matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
+    {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
+     printf "%s%s:%s", sep, $0, pid; sep=","}')
+fi
+active=0
+sample_activity "$uid" "$pidlist" "$(normalize_idle_limit "$input_idle_sec")" "$cpu_threshold" && active=1
+if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
+  last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
+fi
+
 # ---- load state ----
 today=$(date +%F)
 s_date=""; used=0; bonus=0; warned=0
@@ -105,18 +118,6 @@ save_state() {
   chmod 644 "$STATE" 2>/dev/null
 }
 
-pids=$(collect_pids "$uid" "$targets")
-pidlist=${pids//$'\n'/,}
-if [ -n "$pidlist" ]; then
-  matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
-    {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
-     printf "%s%s:%s", sep, $0, pid; sep=","}')
-fi
-active=0
-sample_activity "$uid" "$pidlist" "$(normalize_idle_limit "$input_idle_sec")" "$cpu_threshold" && active=1
-if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
-  last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
-fi
 if [ "$active" = 0 ]; then
   save_state
   exit 0

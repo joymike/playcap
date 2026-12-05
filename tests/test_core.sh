@@ -12,7 +12,7 @@ export PLAYCAP_DIR="$WORK/data"
 export PLAYCAP_TICK=30
 
 # Keep the original CPU-path tests independent of this Mac's console state.
-export TEST_CONSOLE_UID TEST_HID_IDLE_NS="" TEST_LOCK="" TEST_SESSION=""
+export TEST_CONSOLE_UID TEST_HID_IDLE_NS="" TEST_LOCK="" TEST_SESSION="" TEST_BONUS_CTL=""
 TEST_CONSOLE_UID=$(id -u)
 stat() {
   if [ "${3:-}" = "/dev/console" ]; then printf '%s\n' "$TEST_CONSOLE_UID"
@@ -36,7 +36,9 @@ check() { # $1=description $2=condition(0=OK)
 }
 
 mkdir -p "$PLAYCAP_DIR" "$WORK/bin"
-printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$TEST_SESSION"' > "$WORK/bin/osascript"
+printf '%s\n' '#!/bin/bash' \
+  '[ -z "$TEST_BONUS_CTL" ] || bash "$TEST_BONUS_CTL" add-bonus 30 >/dev/null' \
+  'printf "%s\n" "$TEST_SESSION"' > "$WORK/bin/osascript"
 chmod +x "$WORK/bin/osascript"
 export PATH="$WORK/bin:$PATH"
 
@@ -356,6 +358,14 @@ check "default uninstall removes both play logs and keeps usage history" \
      [ -f "$UNINSTALL_DATA/usage.log" ]; echo $?)"
 run_uninstall --purge >/dev/null
 check "purge removes the entire support directory" "$([ ! -e "$UNINSTALL_DATA" ]; echo $?)"
+
+echo "=== Test 16: a bonus added during a sample survives an idle tick ==="
+write_config
+printf 'date=%s\nused=60\nbonus=0\nwarned=1\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+TEST_BONUS_CTL="$CTL" bash "$MON"
+check "idle tick keeps a bonus added while the session was being sampled" \
+  "$([ "$(get_state used)" = "60" ] && [ "$(get_state bonus)" = "1800" ]; echo $?)"
+
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
 [ "$fail" = "0" ]
