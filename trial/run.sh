@@ -25,4 +25,4 @@ on run argv
   do shell script cmd with administrator privileges
 end run
 APPLESCRIPT
-echo; echo "Done: PlayCap trial installed (Chess, 5 minutes a day). You can close this window."
+echo; echo "Done: PlayCap trial installed (Chess, 5 minutes a day)."; echo "Last step: copy this pairing code and send it to Devin (it is safe to share):"; echo; cat hash.txt
