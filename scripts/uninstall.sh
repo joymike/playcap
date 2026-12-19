@@ -25,6 +25,7 @@ if [ "${1:-}" = "--purge" ]; then
   echo "Uninstalled (settings and history removed) / 完全に削除しました"
 else
   rm -f "$APP_DIR/config" "$APP_DIR/state" "$APP_DIR/state.tmp" "$APP_DIR/daemon.log"
-  echo "Uninstalled. Usage history kept at $APP_DIR/usage.log (use --purge to remove)"
-  echo "アンインストール完了（使用履歴は残しました。不要なら --purge で実行）"
+  rm -f "$APP_DIR/play.log" "$APP_DIR/play.log.1"
+  echo "Uninstalled. Diagnostic logs removed; usage history kept at $APP_DIR/usage.log (use --purge to remove)"
+  echo "アンインストール完了（診断ログを削除し、使用履歴は残しました。不要なら --purge で実行）"
 fi

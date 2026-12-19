@@ -26,6 +26,7 @@ time and quits the game when time is up — **no matter which Roblox account is 
 - Warnings at 10 / 5 / 1 minutes remaining, then the game quits
 - "+30 min today" bonus button (auto-resets tomorrow)
 - Last-7-days usage history
+- Local, administrator-only play log: one diagnostic entry per 30-second tick
 - Works for any app by process name (`roblox` by default; add `minecraft` etc.)
 - English / Japanese UI and notifications (auto-detected)
 - **Parent-only settings**: every change requires the macOS administrator password.
@@ -48,11 +49,18 @@ time and quits the game when time is up — **no matter which Roblox account is 
 [/Library/Application Support/PlayCap/]
       ├─ config     (key=value, root-owned, world-readable)
       ├─ state      (today's seconds / bonus / warning stage)
-      └─ usage.log  (daily history)
+      ├─ usage.log  (daily history)
+      └─ play.log   (per-tick diagnostics; one rotated copy, play.log.1)
 
 [playcap] settings CLI (symlinked to /usr/local/bin). Read for everyone, write = root only
 [PlayCap.app] parent GUI. Changes go through the macOS admin-auth dialog
 ```
+
+To see why time was used, run `sudo tail -n 40 "/Library/Application Support/PlayCap/play.log"`.
+Each tick shows the time, matched process names/PIDs, sampled front app, approximate
+last input time (not what was typed or clicked), charged seconds and counting rule.
+`ended` distinguishes the daily limit from curfew, which also gets a separate event.
+The logs stay on the Mac and rotate at 2 MiB, keeping one previous file.
 
 ## Install
 
