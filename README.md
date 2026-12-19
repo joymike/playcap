@@ -33,7 +33,8 @@ time and quits the game when time is up — **no matter which Roblox account is 
 - **Parent-only settings**: every change requires the macOS administrator password.
   The child uses a Standard account and cannot stop the monitor, edit settings, or
   change the clock
-- No telemetry, no network access, no accounts. Everything stays on the Mac
+- No telemetry or accounts required. Activity stays on the Mac unless you enable
+  remote reporting.
 
 ## How it works
 
@@ -82,6 +83,29 @@ double-click `Install.command`, enter the admin password, pick the child's accou
 
 Requirements: Apple Silicon Mac, macOS 14+, child account set to Standard (non-admin).
 
+### Automatic updates
+
+Install an updater-enabled package from [GitHub Releases](https://github.com/joymike/playcap/releases/latest)
+once on the Mac. Older installations do not update themselves until you run this
+installer. Future updates run without an administrator prompt, SSH access, or
+being on the same network. The updater checks at installation and about every
+four hours when online. If the Mac was asleep when a check was scheduled,
+macOS runs the missed check on wake. If it is offline, PlayCap continues to
+enforce limits and the updater retries at a later check.
+
+The system updater downloads only newer versions from the GitHub repository
+pinned at installation (`joymike/playcap`), over HTTPS. It checks the installer
+ZIP against the release's SHA-256 checksum before replacing files. This check
+trusts releases published by that repository; it is not an independent signature.
+Your settings, logs, usage history, and remote pairing are kept. The updater
+restarts the monitor and remote sync and rolls back the installed files if they
+cannot be loaded or the PlayCap status check fails.
+
+To opt out, use an administrator account to edit
+`/Library/Application Support/PlayCap/update.conf` and change `enabled=1`
+to `enabled=0`. Leave its repository setting and permissions unchanged.
+Update results are logged to `/Library/Application Support/PlayCap/update.log`.
+
 ## Build from source
 
 Everything is open source (MIT). With Command Line Tools installed:
@@ -112,4 +136,4 @@ prebuilt, tested, with an illustrated setup guide (English/Japanese) and email s
 
 MIT
 
-- Privacy: [PRIVACY.md](PRIVACY.md) (offline by default, no telemetry) / Terms: [TERMS.md](TERMS.md)
+- Privacy: [PRIVACY.md](PRIVACY.md) (no telemetry) / Terms: [TERMS.md](TERMS.md)

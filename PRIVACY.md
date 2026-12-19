@@ -1,9 +1,12 @@
 # Privacy Policy
 
-PlayCap runs offline by default. No telemetry, analytics or crash reporting.
+PlayCap enforces limits offline. No telemetry, analytics or crash reporting.
 
-- With remote sync off, no network requests or account are needed. Settings and
+- With remote sync off, no account is needed. Settings and
   usage history stay on the Mac in `/Library/Application Support/PlayCap/`.
+- Automatic updates are enabled by default and contact GitHub for release
+  metadata and installer downloads, without sending PlayCap settings or activity.
+  Administrators can turn this off in `update.conf`.
 - If a parent enables [remote sync](remote/README.md), PlayCap sends diagnostic
   samples recorded after setup to the parent's Supabase project: time, front
   app name, age of last input, charged seconds, counting reason, why play ended,

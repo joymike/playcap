@@ -351,7 +351,8 @@ run_uninstall() (
   }
   export -f id launchctl rm
   export UNINSTALL_DATA
-  bash "$REPO/scripts/uninstall.sh" "$@"
+  sed "s|/var/run/com.nabehiro.playcap.update.lock|$WORK/uninstall.lock|" "$REPO/scripts/uninstall.sh" |
+    bash -s -- "$@"
 )
 run_uninstall | grep -q 'Diagnostic logs removed; usage history kept'
 check "default uninstall reports diagnostic log cleanup and usage history retention" "$?"
@@ -525,6 +526,10 @@ check "re-pairing uploads only samples collected for the new pairing" \
     exit 1 unless $. == 1 && $body->{device_secret} eq sprintf("%064d",1)
       && @{$body->{rows}} == 1 && $body->{rows}[0]{front_app} eq "New pairing";
   ' "$MOCK_CURL/pushes" && [ -s "$MOCK_CURL/pushes" ]; echo $?)"
+
+echo "=== Test 21: unattended installer updates ==="
+# shellcheck source=tests/updater_cases.sh
+. "$REPO/tests/updater_cases.sh"
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="
