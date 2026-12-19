@@ -71,21 +71,25 @@ The timeline reports what the Mac sampled and why each tick did or did not
 count. “No recent input” and “Game not frontmost” are not charged; “Used CPU
 fallback” means the Mac couldn't confirm the normal activity signals and used
 CPU usage instead. An end marker distinguishes the daily cap from curfew.
-A gap is not proof of inactivity: the Mac may have been asleep or offline, and
-only the two most recent local log files are available for retry. Only
+Samples include the frontmost app even when no game is running or enforcement
+is off. They are collected only when the monitored account is active at the
+Mac, not while another user is using it. A gap can also mean the Mac was asleep
+or offline. Only the two most recent local log files are available for retry. Only
 diagnostics recorded for the current pairing are uploaded. When transferring
 a Mac to another parent, register a new device secret and rerun setup;
 pending diagnostics from the previous pairing stay on the Mac.
 
 Extra time, pausing or restoring the daily cap, and **Reset today** apply only on the
-Mac's local day shown on the request. They take effect when the Mac
+Mac's local day shown on the request. Dashboard controls become available
+after the first sample for that day. Requests take effect when the Mac
 checks in (normally within a minute while awake and online). “Pending” means
 the dashboard has not received acknowledgement. An offline request that
 reaches the Mac on a later day expires. Curfew still applies when the daily
 cap is paused, and play continues to be counted. Restoring the cap can end
 play if the cap has already been reached. **Reset today** sets used time to zero
 without removing bonuses or the daily-cap pause, changing curfew, or deleting
-activity history. The reset appears in the timeline. Existing deployments need
+activity history. The reset appears in the timeline if the monitored account
+is active when it is applied. Existing deployments need
 the [reset migration](migrations/001_reset_today.sql) and an updated Mac before
 using this dashboard control.
 

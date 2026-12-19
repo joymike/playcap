@@ -224,7 +224,7 @@ case "$cmd" in
         trap 'rm -f "$remote_tmp"' EXIT
         printf 'url=%s\nanon_key=%s\ndevice_secret=%s\n' "$url" "$anon_key" "$device_secret" > "$remote_tmp" &&
           mv -f "$remote_tmp" "$APP_DIR/remote.conf" || exit 1
-        echo "Remote sync configured. Check the dashboard after the next tick." ;;
+        echo "Remote sync configured. Check the dashboard when the monitored user is active on the Mac." ;;
       off)
         rm -f "$APP_DIR/remote.conf" || exit 1
         echo "Remote sync is off. Previously applied changes still reset at midnight." ;;

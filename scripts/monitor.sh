@@ -19,6 +19,7 @@ TICK="${PLAYCAP_TICK:-30}"
 
 sample_time=$(date +%s)
 tick_time=$(date -r "$sample_time" '+%Y-%m-%dT%H:%M:%S%z')
+console_user_active=0
 matched=""
 front_app=""
 last_input=""
@@ -54,6 +55,7 @@ write_play_log() (
 )
 
 log_tick() {
+  [ "$console_user_active" = 1 ] || return 0
   local fields tick_rule="$rule"
   if [ "${reset_this_tick:-0}" = 1 ]; then tick_rule=reset-today; fi
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
@@ -93,10 +95,10 @@ done < "$CONFIG"
 
 active=0
 pids=""
-if [ "$enabled" != "1" ]; then
-  rule=disabled
-elif [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
-  pids=$(collect_pids "$uid" "$targets")
+if [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
+  if [ "$enabled" = 1 ]; then
+    pids=$(collect_pids "$uid" "$targets")
+  fi
   pidlist=${pids//$'\n'/,}
   if [ -n "$pidlist" ]; then
     matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
@@ -108,6 +110,9 @@ elif [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
   if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
     last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
   fi
+fi
+if [ "$enabled" != 1 ]; then
+  rule=disabled
 fi
 
 # ---- load state ----
@@ -257,7 +262,9 @@ if [ -z "$pids" ]; then
 fi
 if [ "$status" = curfew ]; then
   ended=curfew
-  write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
+  if [ "$console_user_active" = 1 ]; then
+    write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
+  fi
   kill_targets
   save_state
   notify curfew

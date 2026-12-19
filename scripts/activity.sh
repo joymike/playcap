@@ -112,8 +112,10 @@ sample_activity() {
       sec = $NF / 1000000000; printf "%.0f\n", int(sec) + (sec > int(sec)); exit
     }')
   console_uid=$(stat -f %u /dev/console 2>/dev/null) || console_uid=""
+  console_user_active=0
   snapshot=""
-  if [ "$console_uid" = "$target_uid" ]; then
+  if [ "$console_uid" = "$target_uid" ] && [ "$console_uid" != 0 ]; then
+    console_user_active=1
     snapshot=$(sample_session "$target_uid" 2>/dev/null) || snapshot=""
   fi
   IFS='|' read -r front_pid session_locked visible saver front_app <<< "$snapshot"
@@ -138,7 +140,7 @@ sample_activity() {
     rule=no-visible-window
   elif [ -n "$idle_sec" ] && [ "$idle_sec" -gt "$idle_limit" ]; then
     rule=input-idle
-  elif [ "$console_uid" = "$target_uid" ] && [[ "$front_pid" =~ ^[1-9][0-9]*$ ]] &&
+  elif [ "$console_user_active" = 1 ] && [[ "$front_pid" =~ ^[1-9][0-9]*$ ]] &&
     [ "$visible" = yes ] && { [ "$lock_state" = No ] || [ "$session_locked" = no ]; } &&
     [ "$saver" = no ] && [ -n "$idle_sec" ]; then
     rule=recent-input

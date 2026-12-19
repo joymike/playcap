@@ -8,10 +8,11 @@ PlayCap enforces limits offline. No telemetry, analytics or crash reporting.
   metadata and installer downloads, without sending PlayCap settings or activity.
   Administrators can turn this off in `update.conf`.
 - If a parent enables [remote sync](remote/README.md), PlayCap sends diagnostic
-  samples recorded after setup to the parent's Supabase project: time, front
-  app name, age of last input, charged seconds, counting reason, why play ended,
-  daily usage and cap status. This can include the names of non-game apps in
-  the foreground. It does not upload keystrokes, clicks, screenshots, URLs,
+  samples to the parent's Supabase project. Uploaded samples are recorded after
+  setup and only while the monitored account is the active console user. They
+  include time, front app name, age of last input, charged seconds, counting
+  reason, why play ended, daily usage and cap status. This can include the names
+  of non-game apps in the foreground. It does not upload keystrokes, clicks, screenshots, URLs,
   window titles or process IDs.
 - The dashboard needs a Supabase parent account. The Mac holds a separate
   device credential readable only by administrators. Access rules restrict
