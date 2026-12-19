@@ -12,6 +12,8 @@ grant usage on schema auth to authenticated;
 \ir ../remote/supabase.sql
 \ir ../remote/migrations/001_reset_today.sql
 \ir ../remote/migrations/001_reset_today.sql
+\ir ../remote/migrations/002_device_update_status.sql
+\ir ../remote/migrations/002_device_update_status.sql
 begin;
 insert into auth.users values
   ('00000000-0000-0000-0000-000000000001'),
@@ -34,6 +36,14 @@ begin
     raise exception 'wrong device secret was accepted';
   exception when insufficient_privilege then null; end;
   begin
+    perform public.device_report_update_status(repeat('c',64), 5, 1800000000);
+    raise exception 'wrong device secret can report update status';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform installed_version from public.devices;
+    raise exception 'anon can read installed versions';
+  exception when insufficient_privilege then null; end;
+  begin
     perform public.playcap_device(repeat('a',64));
     raise exception 'private auth helper is publicly callable';
   exception when insufficient_privilege then null; end;
@@ -45,6 +55,8 @@ begin
 end;
 $$;
 
+select public.device_report_update_status(repeat('a',64), 5, null);
+select public.device_report_update_status(repeat('a',64), 5, 1800000000);
 select public.device_push_ticks(repeat('a',64), '[
   {"source_id":"1-1-0","sampled_at":"2026-04-02T11:01:00-07:00","local_day":"2026-04-02",
    "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
@@ -63,6 +75,8 @@ do $$
 begin
   if (select count(id) from public.devices) <> 1 or exists (select from public.device_ticks)
     or exists (select from public.daily_summaries) then raise exception 'cross-parent data leak'; end if;
+  if exists (select from public.devices where installed_version is not null or last_update_check is not null)
+    then raise exception 'update status leaked to another parent or updated another device'; end if;
   begin
     insert into public.commands (device_id,local_day,action,minutes)
       values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
@@ -77,6 +91,8 @@ begin
   if (select count(*) from public.device_ticks) <> 2
     or (select used_sec from public.daily_summaries) is distinct from 60
     then raise exception 'tick deduplication or daily summary failed'; end if;
+  if not exists (select from public.devices where installed_version = 5 and last_update_check = to_timestamp(1800000000))
+    then raise exception 'owner cannot see the reported version and check time'; end if;
   begin
     perform secret_hash from public.devices;
     raise exception 'parent can read secret hash';
@@ -142,4 +158,4 @@ begin
 end;
 $$;
 rollback;
-\echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation, timezone rollback and reset authorization
+\echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation, timezone rollback, reset authorization and update status

@@ -454,6 +454,7 @@ printf '%s\n' '#!/bin/bash' 'body=$(cat)' 'case "${!#}" in' \
   '*/device_fetch_commands) cat "$MOCK_CURL/commands" ;;' \
   '*/device_push_ticks) [ ! -f "$MOCK_CURL/offline" ] || exit 7; printf "%s\n" "$body" >> "$MOCK_CURL/pushes" ;;' \
   '*/device_ack_command) printf "%s\n" "$body" >> "$MOCK_CURL/acks"; [ ! -f "$MOCK_CURL/noack" ] ;;' \
+  '*/device_report_update_status) printf "%s\n" "$body" >> "$MOCK_CURL/update-status" ;;' \
   '*) exit 1 ;; esac' > "$WORK/bin/curl"
 chmod +x "$WORK/bin/curl"
 sync_remote() { /usr/bin/perl "$REPO/scripts/remote_sync.pl"; }
@@ -631,6 +632,24 @@ check "rollover history failure is logged without skipping curfew" \
 stop_all
 rmdir "$PLAYCAP_DIR/usage.log"
 mv "$WORK/history" "$PLAYCAP_DIR/usage.log"
+
+echo "=== Device version reporting ==="
+mkdir "$WORK/libexec"
+cp "$REPO/scripts/remote_sync.pl" "$WORK/libexec/remote_sync.pl"
+printf '42\n' > "$WORK/libexec/VERSION"
+printf '[]\n' > "$MOCK_CURL/commands"
+rm -f "$PLAYCAP_DIR/play.log" "$PLAYCAP_DIR/play.log.1"
+/usr/bin/perl "$WORK/libexec/remote_sync.pl"
+printf '1800000000\n' > "$PLAYCAP_DIR/.update-checked"
+/usr/bin/perl "$WORK/libexec/remote_sync.pl"
+check "version and last successful check report without any activity samples" \
+  "$(/usr/bin/perl -MJSON::PP -ne '
+    my $row = decode_json($_);
+    die unless $row->{installed_version} == 42 &&
+      ($. == 1 ? !defined $row->{last_update_check_epoch} : $row->{last_update_check_epoch} == 1800000000);
+    END { die unless $. == 2 }
+  ' "$MOCK_CURL/update-status"; echo $?)"
+rm "$PLAYCAP_DIR/.update-checked"
 
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh
