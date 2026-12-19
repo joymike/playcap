@@ -125,14 +125,6 @@ if [ -r "$STATE" ]; then
   done < "$STATE"
 fi
 
-# On date change: append yesterday's total to history, then reset
-if [ "$s_date" != "$today" ]; then
-  if [ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ] && [ -n "$s_date" ]; then
-    echo "$s_date used_min=$(( used / 60 ))" >> "$USAGE_LOG"
-  fi
-  used=0; bonus=0; warned=0
-fi
-
 remote_date=""; remote_bonus=0; limit_off=0
 request_id=""; request_outcome=""; reset_day=""; reset_pairing=""
 if [ -r "$APP_DIR/remote.policy" ]; then
@@ -151,6 +143,23 @@ fi
 if [ "$remote_date" != "$today" ]; then
   remote_bonus=0; limit_off=0
 fi
+
+reset_pending=0
+if [ "$request_outcome" = pending ] && [ "$reset_day" = "$today" ] &&
+   [ "$reset_day" = "$(date +%F)" ] && [ -n "$pairing" ] && [ "$reset_pairing" = "$pairing" ] &&
+   [[ "$request_id" =~ ^[0-9a-f-]{36}$ ]] && [ "$request_id" != "$reset_id" ]; then
+  reset_pending=1
+fi
+
+# On date change: append yesterday's total to history before replacing state
+if [ "$s_date" != "$today" ]; then
+  if [ -n "$s_date" ] && { [ "$reset_pending" = 1 ] ||
+     { [ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ]; }; }; then
+    echo "$s_date used_min=$(( used / 60 ))" >> "$USAGE_LOG" || exit 1
+  fi
+  used=0; bonus=0; warned=0
+fi
+
 dow=$(date -r "$sample_time" +%u)
 if [ "$dow" -ge 6 ]; then daily_min=$weekend_limit_min; else daily_min=$weekday_limit_min; fi
 limit_sec=$(( daily_min * 60 + bonus + remote_bonus ))
@@ -163,9 +172,7 @@ save_state() {
 }
 
 reset_this_tick=0
-if [ "$request_outcome" = pending ] && [ "$reset_day" = "$today" ] &&
-   [ "$reset_day" = "$(date +%F)" ] && [ -n "$pairing" ] && [ "$reset_pairing" = "$pairing" ] &&
-   [[ "$request_id" =~ ^[0-9a-f-]{36}$ ]] && [ "$request_id" != "$reset_id" ]; then
+if [ "$reset_pending" = 1 ]; then
   used_before_reset=$used
   used=0
   warned=0

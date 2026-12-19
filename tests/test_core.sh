@@ -570,6 +570,17 @@ check "reset does not bypass curfew" \
   "$(! kill -0 "$RB_PID" && tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'rule=reset-today ended=curfew$'; echo $?)" 2>/dev/null
 stop_all
 
+write_config
+sed -i '' 's/^enabled=1$/enabled=0/' "$PLAYCAP_DIR/config"
+printf 'date=2020-01-01\nused=420\nbonus=0\nwarned=0\n' > "$PLAYCAP_DIR/state"
+set_command 11 "$(date +%F)" reset_today 0
+sync_remote
+background_tick 20 00
+background_tick 20 01
+check "a reset while monitoring is disabled archives prior-day usage exactly once" \
+  "$([ "$(get_state date)" = "$(date +%F)" ] && [ "$(get_state used)" = 0 ] &&
+     [ "$(grep -Fxc '2020-01-01 used_min=7' "$PLAYCAP_DIR/usage.log")" = 1 ]; echo $?)"
+
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh
 . "$REPO/tests/updater_cases.sh"
