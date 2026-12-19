@@ -336,6 +336,10 @@ rm -f "$WORK/bin/launchctl"
 echo "=== Test 15: uninstall log retention ==="
 UNINSTALL_DATA="$WORK/uninstall-data"
 mkdir -p "$UNINSTALL_DATA"
+mkdir -p "$WORK/uninstall-package/scripts"
+cp "$REPO/scripts/uninstall.sh" "$WORK/uninstall-package/"
+sed "s|^UPDATE_LOCK_DIR=.*|UPDATE_LOCK_DIR=\"$WORK/uninstall-lock\"|" "$REPO/scripts/update_lock.sh" \
+  > "$WORK/uninstall-package/scripts/update_lock.sh"
 touch "$UNINSTALL_DATA/play.log" "$UNINSTALL_DATA/play.log.1" "$UNINSTALL_DATA/usage.log" \
   "$UNINSTALL_DATA/remote.conf" "$UNINSTALL_DATA/remote.cursor" "$UNINSTALL_DATA/remote.policy"
 run_uninstall() (
@@ -351,7 +355,7 @@ run_uninstall() (
   }
   export -f id launchctl rm
   export UNINSTALL_DATA
-  bash "$REPO/scripts/uninstall.sh" "$@"
+  bash "$WORK/uninstall-package/uninstall.sh" "$@"
 )
 run_uninstall | grep -q 'Diagnostic logs removed; usage history kept'
 check "default uninstall reports diagnostic log cleanup and usage history retention" "$?"
@@ -525,6 +529,10 @@ check "re-pairing uploads only samples collected for the new pairing" \
     exit 1 unless $. == 1 && $body->{device_secret} eq sprintf("%064d",1)
       && @{$body->{rows}} == 1 && $body->{rows}[0]{front_app} eq "New pairing";
   ' "$MOCK_CURL/pushes" && [ -s "$MOCK_CURL/pushes" ]; echo $?)"
+
+echo "=== Test 21: unattended installer updates ==="
+# shellcheck source=tests/updater_cases.sh
+. "$REPO/tests/updater_cases.sh"
 
 echo ""
 echo "==== RESULT: PASS=$pass FAIL=$fail ===="

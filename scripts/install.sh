@@ -8,6 +8,7 @@ APP_DIR="/Library/Application Support/PlayCap"
 LIBEXEC="/usr/local/libexec/playcap"
 PLIST_DST="/Library/LaunchDaemons/com.nabehiro.playcap.plist"
 REMOTE_PLIST_DST="/Library/LaunchDaemons/com.nabehiro.playcap.remote.plist"
+UPDATE_PLIST_DST="/Library/LaunchDaemons/com.nabehiro.playcap.update.plist"
 LABEL="com.nabehiro.playcap"
 
 # Legacy (pre-rename RobloxLimit) install locations, migrated automatically
@@ -30,16 +31,26 @@ MONITOR_SRC=$(find_src "scripts/monitor.sh" "monitor.sh")
 CTL_SRC=$(find_src "scripts/ctl.sh" "ctl.sh")
 ACTIVITY_SRC=$(find_src "scripts/activity.sh" "activity.sh")
 REMOTE_SRC=$(find_src "scripts/remote_sync.pl" "remote_sync.pl")
+UPDATE_SRC=$(find_src "scripts/update.sh" "update.sh")
+UPDATE_LOCK_SRC=$(find_src "scripts/update_lock.sh" "update_lock.sh")
 PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.plist" "com.nabehiro.playcap.plist")
 REMOTE_PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.remote.plist" "com.nabehiro.playcap.remote.plist")
+UPDATE_PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.update.plist" "com.nabehiro.playcap.update.plist")
 GUI_SRC=$(find_src "PlayCap.app" "gui/dist/PlayCap.app")
 
 if [ -z "$MONITOR_SRC" ] || [ -z "$CTL_SRC" ] || [ -z "$ACTIVITY_SRC" ] || [ -z "$PLIST_SRC" ] ||
-   [ -z "$REMOTE_SRC" ] || [ -z "$REMOTE_PLIST_SRC" ]; then
+   [ -z "$REMOTE_SRC" ] || [ -z "$REMOTE_PLIST_SRC" ] || [ -z "$UPDATE_SRC" ] ||
+   [ -z "$UPDATE_LOCK_SRC" ] || [ -z "$UPDATE_PLIST_SRC" ]; then
   echo "Error: package files missing. Run this from the fully extracted PlayCap folder."
   echo "エラー: 必要ファイルが見つかりません。zip を丸ごと展開したフォルダで実行してください。"
   exit 1
 fi
+
+version=0
+if [ -f "$SCRIPT_DIR/VERSION" ]; then
+  version=$(cat "$SCRIPT_DIR/VERSION")
+fi
+[[ "$version" =~ ^(0|[1-9][0-9]{0,11})$ ]] || { echo "Invalid package VERSION" >&2; exit 1; }
 
 echo "=== PlayCap Installer ==="
 echo "This Mac: $(sw_vers -productName) $(sw_vers -productVersion) / $(uname -m)"
@@ -75,6 +86,11 @@ EOF
 fi
 echo "OK: '$target_user' is a standard user / 標準ユーザーです"
 
+# shellcheck source=scripts/update_lock.sh
+. "$UPDATE_LOCK_SRC"
+lock_updates 15 || { echo "Cannot acquire the PlayCap update lock." >&2; exit 1; }
+launchctl bootout system "$UPDATE_PLIST_DST" 2>/dev/null || true
+
 # ---- remove legacy RobloxLimit install (if present) ----
 if [ -f "$OLD_PLIST" ] || [ -d "$OLD_LIBEXEC" ]; then
   echo "Migrating from previous RobloxLimit install... / 旧 RobloxLimit から移行します..."
@@ -85,10 +101,17 @@ fi
 
 # ---- install files ----
 mkdir -p "$APP_DIR" "$LIBEXEC" /usr/local/bin
+chown root:wheel "$LIBEXEC"
+chmod 755 "$LIBEXEC"
 install -m 644 -o root -g wheel "$ACTIVITY_SRC" "$LIBEXEC/activity.sh"
 install -m 755 -o root -g wheel "$MONITOR_SRC" "$LIBEXEC/monitor.sh"
 install -m 755 -o root -g wheel "$CTL_SRC" "$LIBEXEC/ctl.sh"
 install -m 644 -o root -g wheel "$REMOTE_SRC" "$LIBEXEC/remote_sync.pl"
+install -m 755 -o root -g wheel "$UPDATE_SRC" "$LIBEXEC/update.sh"
+install -m 644 -o root -g wheel "$UPDATE_LOCK_SRC" "$LIBEXEC/update_lock.sh"
+printf '%s\n' "$version" > "$LIBEXEC/VERSION"
+chown root:wheel "$LIBEXEC/VERSION"
+chmod 644 "$LIBEXEC/VERSION"
 ln -sf "$LIBEXEC/ctl.sh" /usr/local/bin/playcap
 
 # Config: keep existing settings on reinstall/update; migrate legacy config if found
@@ -120,11 +143,19 @@ chown root:wheel "$APP_DIR" "$APP_DIR/config"
 chmod 755 "$APP_DIR"
 chmod 644 "$APP_DIR/config"
 
+if [ ! -e "$APP_DIR/update.conf" ]; then
+  (umask 077; printf 'enabled=1\nrepository=joymike/playcap\n' > "$APP_DIR/update.conf")
+fi
+chown root:wheel "$APP_DIR/update.conf"
+chmod 600 "$APP_DIR/update.conf"
+rm -f "$APP_DIR/.update-checked"
+
 # ---- GUI app ----
 if [ -n "$GUI_SRC" ]; then
   rm -rf "/Applications/PlayCap.app"
   cp -R "$GUI_SRC" "/Applications/PlayCap.app"
   chown -R root:wheel "/Applications/PlayCap.app"
+  chmod -R go-w "/Applications/PlayCap.app"
   # Strip quarantine (AirDrop/download) so the self-built app opens without Gatekeeper blocking
   xattr -dr com.apple.quarantine "/Applications/PlayCap.app" 2>/dev/null || true
   echo "GUI installed to /Applications/PlayCap.app"
@@ -137,6 +168,9 @@ launchctl bootstrap system "$PLIST_DST"
 install -m 644 -o root -g wheel "$REMOTE_PLIST_SRC" "$REMOTE_PLIST_DST"
 launchctl bootout system "$REMOTE_PLIST_DST" 2>/dev/null || true
 launchctl bootstrap system "$REMOTE_PLIST_DST"
+install -m 644 -o root -g wheel "$UPDATE_PLIST_SRC" "$UPDATE_PLIST_DST"
+exec 9>&-
+launchctl bootstrap system "$UPDATE_PLIST_DST"
 
 echo ""
 echo "=== Install complete / インストール完了 ==="
