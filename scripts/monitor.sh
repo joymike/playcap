@@ -168,7 +168,7 @@ fi
 
 dow=$(date -r "$sample_time" +%u)
 if [ "$dow" -ge 6 ]; then daily_min=$weekend_limit_min; else daily_min=$weekday_limit_min; fi
-limit_sec=$(( daily_min * 60 + bonus + remote_bonus ))
+limit_sec=$(( 10#${daily_min:-0} * 60 + bonus + remote_bonus ))
 
 save_state() {
   {

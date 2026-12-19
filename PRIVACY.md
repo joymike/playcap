@@ -15,7 +15,9 @@ PlayCap enforces limits offline. No telemetry, analytics or crash reporting.
   of non-game apps in the foreground. It does not upload keystrokes, clicks, screenshots, URLs,
   window titles or process IDs.
   Remote sync also reports the installed PlayCap version and last successful
-  update check, regardless of which account is active.
+  update check, as well as the configured daily limits, allowed hours,
+  monitored account and apps, whether limits are enabled, and the input-idle
+  threshold, regardless of which account is active.
 - The dashboard needs a Supabase parent account. The Mac holds a separate
   device credential readable only by administrators. Access rules restrict
   reading and parent controls to the account that owns the device.

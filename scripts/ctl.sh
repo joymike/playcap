@@ -124,7 +124,7 @@ case "$cmd" in
       limit_off=$(get limit_off "$APP_DIR/remote.policy"); limit_off=${limit_off:-0}
     fi
     total_bonus=$(( bonus + remote_bonus ))
-    limit_sec=$(( limit_min * 60 + total_bonus ))
+    limit_sec=$(( 10#$limit_min * 60 + total_bonus ))
     remain_sec=$(( limit_sec - used ))
     [ "$remain_sec" -lt 0 ] && remain_sec=0
     running=0
