@@ -92,6 +92,7 @@
       </div>
       <progress id="progress" aria-label="Share of daily cap used" value="0" max="1"></progress>
       <p id="last" class="sub">Waiting for the first report.</p>
+      <p id="installed-version" class="sub" hidden></p>
     </section>
     <section class="card" aria-labelledby="controls">
       <h2 id="controls">Parent controls</h2>
@@ -159,9 +160,10 @@
     return el;
   }
   const pageSize = 80;
-  let api, deviceId, current, day, records = [], loading = false, sending = false, generation = 0, overview = 0;
+  let api, deviceId, current, updateStatus, day, records = [], loading = false, sending = false, generation = 0, overview = 0;
   let needsPassword = false;
   const demoDay = '2026-10-22';
+  const demoUpdateStatus = {installed_version:4,last_update_check:demoDay+'T19:05:00Z'};
   const demoBase = {local_day:demoDay, sampled_at:demoDay + 'T19:42:30Z', utc_offset_min:-420,
     used_sec:3600, limit_sec:3600, limit_off:false, status:'blocked'};
   const demoDays = [demoBase, {...demoBase, local_day:'2026-10-21', used_sec:2820},
@@ -202,6 +204,14 @@
     byId('last').textContent = current
       ? (stale ? 'Last known · ' : 'Last report · ') + current.local_day + ' ' + clock(current.sampled_at,current.utc_offset_min)
       : 'Waiting for the first report.';
+    const installed = byId('installed-version');
+    installed.hidden = !updateStatus;
+    if (updateStatus) {
+      const {installed_version:v,last_update_check:checked} = updateStatus;
+      installed.textContent = v == null ? 'PlayCap version unknown (older version or not yet reported)' : 'PlayCap v' + v;
+      if (checked) installed.textContent += ' · Last successful update check: ' +
+        new Date(checked).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}) + ' (your time)';
+    }
     setControls();
   }
   function renderDays(days) {
@@ -269,15 +279,17 @@
     loading = true;
     const prevDay = day;
     try {
-      const [days, commands] = demo ? [demoDays,demoCommands] : (await Promise.all([
+      const [days, commands, device] = demo ? [demoDays,demoCommands,demoUpdateStatus] : (await Promise.all([
         api.from('daily_summaries').select('*').eq('device_id',deviceId)
           .order('sampled_at',{ascending:false}).order('local_day',{ascending:false}).limit(14),
         api.from('commands').select('local_day,action,minutes,result').eq('device_id',deviceId)
-          .order('sequence',{ascending:false}).limit(5)
+          .order('sequence',{ascending:false}).limit(5),
+        api.from('devices').select('installed_version,last_update_check').eq('id',deviceId).maybeSingle()
       ])).map(data);
       if (version !== overview) return;
       const followedCurrentDay = day === current?.local_day;
       current = days[0];
+      updateStatus = device;
       if (followedCurrentDay) day = current?.local_day;
       renderSummary();
       renderDays(days);
@@ -310,7 +322,7 @@
   }
   byId('device').onchange = async event => {
     deviceId = event.target.value;
-    current = day = undefined;
+    current = day = updateStatus = undefined;
     records = [];
     ++generation;
     renderSummary(); renderDays([]); renderCommands([]); renderTicks(false);
