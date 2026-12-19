@@ -102,6 +102,7 @@
         <button class="soft" data-action="bonus_minutes" data-minutes="60" disabled>+60 min</button>
         <button data-action="disable_limit_today" disabled>Pause daily cap</button>
         <button data-action="restore_limit" disabled>Restore daily cap</button>
+        <button data-action="reset_today" disabled>Reset today</button>
       </div>
       <p id="command-note" class="notice" role="status"></p>
       <ul id="commands" class="commands" aria-label="Recent requests"></ul>
@@ -137,6 +138,7 @@
   const statusNames = {idle:'Not playing', playing:'Playing', blocked:'Daily cap reached',
     curfew:'Curfew', 'limit-off':'Daily cap paused', disabled:'PlayCap disabled'};
   const ruleNames = {
+    'reset-today':'Today’s timer reset to zero',
     'recent-input':'Visible game, recent input', 'input-idle':'No recent input',
     'not-running':'Game not running', 'not-frontmost':'Game not frontmost',
     'no-visible-window':'No visible game window', 'screen-locked':'Screen locked',
@@ -146,7 +148,7 @@
     'not-configured':'No monitored user configured', disabled:'PlayCap disabled'
   };
   const endNames = {'daily-limit':'Ended: daily cap reached', curfew:'Ended: outside allowed hours'};
-  const actions = {disable_limit_today:'Pause daily cap', restore_limit:'Restore daily cap'};
+  const actions = {disable_limit_today:'Pause daily cap', restore_limit:'Restore daily cap', reset_today:'Reset today'};
   const duration = seconds => seconds < 60 ? seconds + 's' :
     Math.floor(seconds / 60) + 'm' + (seconds % 60 ? ' ' + seconds % 60 + 's' : '');
   const clock = (date, offset) => new Date(Date.parse(date) + offset * 60000).toISOString().slice(11,19);
@@ -327,6 +329,8 @@
   };
   buttons.forEach(button => button.onclick = async () => {
     if (sending || !canSend()) return;
+    if (button.dataset.action === 'reset_today' &&
+        !confirm('Reset today’s used time to zero? Bonus time, daily cap pause and curfew stay unchanged.')) return;
     sending = true;
     setControls();
     setError();
@@ -335,8 +339,14 @@
     try {
       if (demo) {
         if (row.minutes) demoBase.limit_sec += row.minutes * 60;
-        else demoBase.limit_off = row.action === 'disable_limit_today';
-        demoBase.status = demoBase.limit_off ? 'limit-off' : demoBase.limit_sec <= demoBase.used_sec ? 'blocked' : 'idle';
+        else if (row.action === 'reset_today') {
+          demoBase.used_sec = 0;
+          demoRows.unshift({sampled_at:demoBase.sampled_at,utc_offset_min:demoBase.utc_offset_min,
+            front_app:'unknown',idle_sec:null,charged_sec:0,rule:'reset-today',ended:'none',used_sec:0});
+        } else demoBase.limit_off = row.action === 'disable_limit_today';
+        if (demoBase.status !== 'curfew' && demoBase.status !== 'disabled') {
+          demoBase.status = demoBase.limit_off ? 'limit-off' : demoBase.limit_sec <= demoBase.used_sec ? 'blocked' : 'idle';
+        }
         demoCommands.unshift({...row,result:'applied'});
         demoCommands.splice(5);
       } else data(await api.from('commands').insert(row));

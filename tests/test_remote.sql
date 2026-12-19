@@ -10,6 +10,8 @@ $$;
 grant usage on schema auth to authenticated;
 
 \ir ../remote/supabase.sql
+\ir ../remote/migrations/001_reset_today.sql
+\ir ../remote/migrations/001_reset_today.sql
 begin;
 insert into auth.users values
   ('00000000-0000-0000-0000-000000000001'),
@@ -34,6 +36,11 @@ begin
   begin
     perform public.playcap_device(repeat('a',64));
     raise exception 'private auth helper is publicly callable';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.commands (device_id,local_day,action,minutes)
+      values ('00000000-0000-0000-0000-000000000101','2026-04-02','reset_today',0);
+    raise exception 'anon can queue a reset';
   exception when insufficient_privilege then null; end;
 end;
 $$;
@@ -118,6 +125,8 @@ select public.device_push_ticks(repeat('a',64), '[
 set local role authenticated;
 insert into public.commands (device_id,local_day,action,minutes)
   values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
+insert into public.commands (device_id,local_day,action,minutes)
+  values ('00000000-0000-0000-0000-000000000101','2026-04-02','reset_today',0);
 do $$
 begin
   begin
@@ -125,7 +134,12 @@ begin
       values ('00000000-0000-0000-0000-000000000101','2026-04-03','bonus_minutes',30);
     raise exception 'old time zone date still accepts commands';
   exception when insufficient_privilege then null; end;
+  begin
+    insert into public.commands (device_id,local_day,action,minutes)
+      values ('00000000-0000-0000-0000-000000000101','2026-04-03','reset_today',0);
+    raise exception 'old local day still accepts reset';
+  exception when insufficient_privilege then null; end;
 end;
 $$;
 rollback;
-\echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation and timezone rollback
+\echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation, timezone rollback and reset authorization

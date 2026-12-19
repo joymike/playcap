@@ -530,6 +530,46 @@ check "re-pairing uploads only samples collected for the new pairing" \
       && @{$body->{rows}} == 1 && $body->{rows}[0]{front_app} eq "New pairing";
   ' "$MOCK_CURL/pushes" && [ -s "$MOCK_CURL/pushes" ]; echo $?)"
 
+echo "=== Test 20: remote reset today ==="
+set_command 07 "$(date +%F)" disable_limit_today 0
+sync_remote
+printf 'date=%s\nused=900\nbonus=60\nwarned=2\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+set_command 08 "$(date +%F)" reset_today 0
+: > "$MOCK_CURL/acks"
+sync_remote
+check "reset remains pending until the monitor writes it" \
+  "$([ "$(get_state used)" = 900 ] && [ ! -s "$MOCK_CURL/acks" ]; echo $?)"
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+TEST_SESSION="$RB_PID|unknown|yes|no|Roblox Player"
+background_tick 20 00
+check "reset tick is zero even during play and preserves bonuses and pause" \
+  "$([ "$(get_state used)" = 0 ] && [ "$(get_state bonus)" = 60 ] &&
+     grep -qx 'bonus=1800' "$PLAYCAP_DIR/remote.policy" &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'used_sec=0 .*limit_off=1 .*charged_sec=0 rule=reset-today ended=none$'; echo $?)"
+: > "$MOCK_CURL/pushes"
+touch "$MOCK_CURL/noack"
+sync_remote
+check "reset request is acknowledged and reported with its timeline reason" \
+  "$(grep -q '"outcome":"applied"' "$MOCK_CURL/acks" &&
+     grep -q '"rule":"reset-today"' "$MOCK_CURL/pushes" &&
+     grep -q 'event=reset-today source=remote previous_used_sec=900' "$PLAYCAP_DIR/play.log"; echo $?)"
+background_tick 20 01
+rm "$MOCK_CURL/noack"
+sync_remote
+check "lost reset acknowledgement does not clear play counted after reset" \
+  "$([ "$(get_state used)" = 30 ]; echo $?)"
+set_command 09 2020-01-01 reset_today 0
+sync_remote
+background_tick 20 02
+check "past-day reset expires without resetting the current day" \
+  "$([ "$(get_state used)" = 60 ] && tail -n 1 "$MOCK_CURL/acks" | grep -q '"outcome":"expired"'; echo $?)"
+set_command 10 "$(date +%F)" reset_today 0
+sync_remote
+background_tick 23 59
+check "reset does not bypass curfew" \
+  "$(! kill -0 "$RB_PID" && tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'rule=reset-today ended=curfew$'; echo $?)" 2>/dev/null
+stop_all
+
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh
 . "$REPO/tests/updater_cases.sh"

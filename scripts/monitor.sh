@@ -54,9 +54,10 @@ write_play_log() (
 )
 
 log_tick() {
-  local fields
+  local fields tick_rule="$rule"
+  if [ "${reset_this_tick:-0}" = 1 ]; then tick_rule=reset-today; fi
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
-    "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
+    "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$tick_rule" "$ended"
   if [ -n "$pairing" ]; then
     fields="pairing=$pairing used_sec=$used limit_sec=$limit_sec limit_off=${limit_off:-0} status=$status idle_sec=${idle_sec:-unknown} $fields"
   fi
@@ -111,7 +112,7 @@ fi
 
 # ---- load state ----
 today=${tick_time%%T*}
-s_date=""; used=0; bonus=0; warned=0
+s_date=""; used=0; bonus=0; warned=0; reset_id=""
 if [ -r "$STATE" ]; then
   while IFS='=' read -r k v; do
     case "$k" in
@@ -119,6 +120,7 @@ if [ -r "$STATE" ]; then
       used)   used="$v" ;;
       bonus)  bonus="$v" ;;
       warned) warned="$v" ;;
+      reset_id) reset_id="$v" ;;
     esac
   done < "$STATE"
 fi
@@ -132,12 +134,17 @@ if [ "$s_date" != "$today" ]; then
 fi
 
 remote_date=""; remote_bonus=0; limit_off=0
+request_id=""; request_outcome=""; reset_day=""; reset_pairing=""
 if [ -r "$APP_DIR/remote.policy" ]; then
   while IFS='=' read -r k v; do
     case "$k" in
       date)      remote_date="$v" ;;
       bonus)     remote_bonus="$v" ;;
       limit_off) limit_off="$v" ;;
+      id) request_id="$v" ;;
+      outcome) request_outcome="$v" ;;
+      reset_day) reset_day="$v" ;;
+      reset_pairing) reset_pairing="$v" ;;
     esac
   done < "$APP_DIR/remote.policy"
 fi
@@ -149,14 +156,28 @@ if [ "$dow" -ge 6 ]; then daily_min=$weekend_limit_min; else daily_min=$weekday_
 limit_sec=$(( daily_min * 60 + bonus + remote_bonus ))
 
 save_state() {
-  printf 'date=%s\nused=%s\nbonus=%s\nwarned=%s\n' \
-    "$today" "$used" "$bonus" "$warned" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
-  chmod 644 "$STATE" 2>/dev/null
+  {
+    printf 'date=%s\nused=%s\nbonus=%s\nwarned=%s\n' "$today" "$used" "$bonus" "$warned"
+    if [ -n "$reset_id" ]; then printf 'reset_id=%s\n' "$reset_id"; fi
+  } > "$STATE.tmp" && chmod 644 "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
 }
+
+reset_this_tick=0
+if [ "$request_outcome" = pending ] && [ "$reset_day" = "$today" ] &&
+   [ "$reset_day" = "$(date +%F)" ] && [ -n "$pairing" ] && [ "$reset_pairing" = "$pairing" ] &&
+   [[ "$request_id" =~ ^[0-9a-f-]{36}$ ]] && [ "$request_id" != "$reset_id" ]; then
+  used_before_reset=$used
+  used=0
+  warned=0
+  reset_id=$request_id
+  save_state || exit 1
+  reset_this_tick=1
+  write_play_log "event=reset-today source=remote previous_used_sec=$used_before_reset"
+fi
 
 [ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ] || exit 0
 
-if [ "$active" = 1 ]; then
+if [ "$active" = 1 ] && [ "$reset_this_tick" = 0 ]; then
   used=$(( used + TICK ))
   charged_sec=$TICK
 fi

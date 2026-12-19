@@ -72,7 +72,8 @@ The recent-input window is 120 seconds by default, with a minimum of 30 seconds.
 
 From a phone or another computer, check how much play was counted and why,
 see daily history, or give 15, 30 or 60 extra minutes. You can also pause the
-daily cap for the rest of the Mac’s day and restore it early; curfew still applies.
+daily cap for the rest of the Mac’s day and restore it early, or reset today’s
+used time to zero. Curfew still applies.
 The feature is off by default and uses your own Supabase project when enabled.
 [Set up the parent dashboard](remote/README.md).
 

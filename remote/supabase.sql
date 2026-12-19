@@ -46,7 +46,8 @@ create table public.commands (
   sequence bigint generated always as identity unique,
   device_id uuid not null references public.devices(id) on delete cascade,
   local_day date not null,
-  action text not null check (action in ('bonus_minutes','disable_limit_today','restore_limit')),
+  action text not null constraint commands_action_check
+    check (action in ('bonus_minutes','disable_limit_today','restore_limit','reset_today')),
   minutes integer not null default 0,
   created_at timestamptz not null default now(),
   acked_at timestamptz,

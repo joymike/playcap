@@ -77,13 +77,17 @@ diagnostics recorded for the current pairing are uploaded. When transferring
 a Mac to another parent, register a new device secret and rerun setup;
 pending diagnostics from the previous pairing stay on the Mac.
 
-Extra time, pausing the daily cap and restoring it apply only on the
+Extra time, pausing or restoring the daily cap, and **Reset today** apply only on the
 Mac's local day shown on the request. They take effect when the Mac
 checks in (normally within a minute while awake and online). “Pending” means
 the dashboard has not received acknowledgement. An offline request that
 reaches the Mac on a later day expires. Curfew still applies when the daily
 cap is paused, and play continues to be counted. Restoring the cap can end
-play if the cap has already been reached.
+play if the cap has already been reached. **Reset today** sets used time to zero
+without removing bonuses or the daily-cap pause, changing curfew, or deleting
+activity history. The reset appears in the timeline. Existing deployments need
+the [reset migration](migrations/001_reset_today.sql) and an updated Mac before
+using this dashboard control.
 
 Run `sudo playcap remote off` to stop syncing. Previously applied changes
 still expire at midnight. To revoke this Mac's access and delete its uploaded
