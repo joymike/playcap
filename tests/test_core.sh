@@ -96,13 +96,17 @@ check "3 charged tick entries include process, front app and input fields" \
 kill -0 "$RB_PID" 2>/dev/null
 check "process survives under the limit" "$?"
 
-echo "=== Test 2: no counting or logging while stopped ==="
+echo "=== Test 2: console activity is logged without charging when the game is stopped ==="
 stop_all
-before_log=$(cksum < "$PLAYCAP_DIR/play.log")
-bash "$MON"
+TEST_SESSION="$$|unknown|yes|no|Finder" bash "$MON"
 used=$(get_state used)
 check "used stays 90 (got: $used)" "$([ "$used" = "90" ]; echo $?)"
-check "stopped tick leaves the play log unchanged" \
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'event=tick matched=none front_app=Finder .*charged_sec=0 rule=not-running ended=none$'
+check "stopped tick records the monitored user's front app without a charge" "$?"
+before_log=$(cksum < "$PLAYCAP_DIR/play.log")
+TEST_CONSOLE_UID=0 bash "$MON"
+TEST_CONSOLE_UID="" bash "$MON"
+check "no tick is logged with no console user or an unknown console owner" \
   "$([ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
 
 echo "=== Test 3: killed when over the limit ==="
@@ -155,19 +159,18 @@ check "bonus reset (got: $b)" "$([ "$b" = "0" ]; echo $?)"
 grep -q "2026-08-11 used_min=90" "$PLAYCAP_DIR/usage.log"
 check "yesterday logged to usage.log" "$?"
 
-echo "=== Test 7: disabled -> no-op ==="
+echo "=== Test 7: disabling enforcement keeps console diagnostics ==="
 start_active RobloxPlayer; RB_PID=$LAST_PID
 sed -i '' 's/^enabled=.*/enabled=0/' "$PLAYCAP_DIR/config"
 before=$(get_state used)
-before_log=$(cksum < "$PLAYCAP_DIR/play.log")
-bash "$MON"
+TEST_SESSION="$$|unknown|yes|no|Finder" bash "$MON"
 after=$(get_state used)
 kill -0 "$RB_PID" 2>/dev/null
 alive=$?
 check "no counting, no kill while OFF (used: $before->$after, alive=$alive)" \
   "$([ "$before" = "$after" ] && [ "$alive" = "0" ]; echo $?)"
-check "disabled monitor does not log even while Roblox is running" \
-  "$([ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'event=tick matched=none front_app=Finder .*charged_sec=0 rule=disabled ended=none$'
+check "monitor logs the front app without a charge when enforcement is disabled" "$?"
 stop_all
 
 echo "=== Test 8: multiple targets ==="
@@ -175,7 +178,6 @@ rm -f "$PLAYCAP_DIR/state"
 write_config
 sed -i '' 's/^targets=.*/targets=roblox,minecraft/' "$PLAYCAP_DIR/config"
 start_active MinecraftGame; MC_PID=$LAST_PID
-before_log=$(cksum < "$PLAYCAP_DIR/play.log")
 bash "$MON"
 used=$(get_state used)
 check "minecraft pattern counts too (used=$used)" "$([ "$used" = "30" ]; echo $?)"
@@ -184,8 +186,8 @@ bash "$MON"
 sleep 0.5
 kill -0 "$MC_PID" 2>/dev/null
 check "minecraft process killed over limit" "$([ "$?" != "0" ]; echo $?)"
-check "other configured games are enforced but not logged" \
-  "$([ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=MinecraftGame:$MC_PID .*ended=daily-limit$"
+check "other configured games are included in console diagnostics" "$?"
 stop_all
 
 echo "=== Test 9: PlayCap's own processes are excluded ==="
@@ -310,9 +312,11 @@ expect_no_charge "screen locked" screen-locked
 TEST_LOCK=No
 TEST_SESSION="$RB_PID|unknown|yes|yes|Roblox"
 expect_no_charge "screensaver active" screensaver
-TEST_CONSOLE_UID=0
-expect_no_charge "another user owns the console" not-console-user
-TEST_CONSOLE_UID=$(id -u)
+before=$(get_state used)
+before_log=$(cksum < "$PLAYCAP_DIR/play.log")
+TEST_CONSOLE_UID=$(( $(id -u) + 1 )) TEST_SESSION="$$|unknown|yes|no|Admin Browser" bash "$MON"
+check "another user owns the console: no charge and no tick even with Roblox running" \
+  "$([ "$(get_state used)" = "$before" ] && [ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
 TEST_SESSION="$$|unknown|unknown|unknown|YouTube Browser"
 TEST_HID_IDLE_NS=""
 expect_no_charge "known other app in front with missing input/window signals" not-frontmost
@@ -484,10 +488,11 @@ check "past-day action expires without removing today's override" \
   "$(grep -qx 'limit_off=1' "$PLAYCAP_DIR/remote.policy" && tail -n 1 "$MOCK_CURL/acks" | grep -q '"outcome":"expired"'; echo $?)"
 
 write_config
-background_tick 20 00
+TEST_CONSOLE_UID=$(( $(id -u) + 1 )) TEST_SESSION="$$|unknown|yes|no|Admin Browser" background_tick 20 00
 sync_remote
-check "paired Mac with no Roblox process creates or uploads no sample" \
+check "paired Mac with a different console user creates or uploads no sample" \
   "$([ ! -e "$PLAYCAP_DIR/play.log" ] && [ ! -e "$MOCK_CURL/pushes" ]; echo $?)"
+TEST_SESSION="$$|unknown|yes|no|Finder" background_tick 20 00
 printf 'date=%s\nused=99999\nbonus=60\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
 start_idle RobloxPlayer; RB_PID=$LAST_PID
 TEST_SESSION="$RB_PID|unknown|yes|no|Roblox Player"
@@ -501,21 +506,19 @@ check "curfew still terminates during a daily cap override" \
   "$(! kill -0 "$RB_PID" && tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'status=curfew .*ended=curfew$'; echo $?)" 2>/dev/null
 stop_all
 
-last_tick=$(tail -n 1 "$PLAYCAP_DIR/play.log")
-printf '%s\n' "$last_tick" "$last_tick" | sed \
-  -e '1s/matched=RobloxPlayer:[0-9]*/matched=none/' \
-  -e '2s/matched=RobloxPlayer:[0-9]*/matched=MinecraftGame:123/' >> "$PLAYCAP_DIR/play.log"
 touch "$MOCK_CURL/offline"
 sync_remote
 check "offline upload does not advance cursor" "$([ ! -e "$PLAYCAP_DIR/remote.cursor" ]; echo $?)"
 rm "$MOCK_CURL/offline"
 sync_remote
 sync_remote
-check "successful upload includes usage and decoded app, skips end events and non-Roblox ticks, and does not replay" \
+check "successful upload includes the front app without a game, skips end events, and does not replay" \
   "$(/usr/bin/perl -MJSON::PP -ne '
-    my $rows = decode_json($_)->{rows}; die unless @$rows == 2 && $. == 1;
-    die unless $rows->[0]{front_app} eq "Roblox Player" && $rows->[0]{used_sec} == 100029 &&
-      $rows->[0]{idle_sec} == 1 && $rows->[1]{ended} eq "curfew";
+    my $rows = decode_json($_)->{rows}; die unless @$rows == 3 && $. == 1;
+    die unless $rows->[0]{front_app} eq "Finder" && $rows->[0]{rule} eq "not-running" &&
+      $rows->[0]{charged_sec} == 0;
+    die unless $rows->[1]{front_app} eq "Roblox Player" && $rows->[1]{used_sec} == 100029 &&
+      $rows->[1]{idle_sec} == 1 && $rows->[2]{ended} eq "curfew";
   ' "$MOCK_CURL/pushes" && [ "$(wc -l < "$MOCK_CURL/pushes" | tr -d ' ')" = 1 ]; echo $?)"
 start_idle RobloxPlayer
 background_tick 20 00

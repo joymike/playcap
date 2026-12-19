@@ -19,6 +19,7 @@ TICK="${PLAYCAP_TICK:-30}"
 
 sample_time=$(date +%s)
 tick_time=$(date -r "$sample_time" '+%Y-%m-%dT%H:%M:%S%z')
+console_user_active=0
 matched=""
 front_app=""
 last_input=""
@@ -54,10 +55,10 @@ write_play_log() (
 )
 
 log_tick() {
-  [ -n "$matched" ] || return 0
+  [ "$console_user_active" = 1 ] || return 0
   local fields
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
-    "$matched" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
+    "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
   if [ -n "$pairing" ]; then
     fields="pairing=$pairing used_sec=$used limit_sec=$limit_sec limit_off=${limit_off:-0} status=$status idle_sec=${idle_sec:-unknown} $fields"
   fi
@@ -93,21 +94,24 @@ done < "$CONFIG"
 
 active=0
 pids=""
-if [ "$enabled" != "1" ]; then
-  rule=disabled
-elif [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
-  pids=$(collect_pids "$uid" "$targets")
+if [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
+  if [ "$enabled" = 1 ]; then
+    pids=$(collect_pids "$uid" "$targets")
+  fi
   pidlist=${pids//$'\n'/,}
   if [ -n "$pidlist" ]; then
     matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
-      {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "")}
-      tolower($0) == "robloxplayer" {printf "%s%s:%s", sep, $0, pid; sep=","}')
+      {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
+       printf "%s%s:%s", sep, $0, pid; sep=","}')
   fi
   idle_limit=$(parse_idle_limit "$input_idle_sec") || idle_limit=120
   sample_activity "$uid" "$pidlist" "$idle_limit" "$cpu_threshold" && active=1
   if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
     last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
   fi
+fi
+if [ "$enabled" != 1 ]; then
+  rule=disabled
 fi
 
 # ---- load state ----
@@ -229,7 +233,7 @@ if [ -z "$pids" ]; then
 fi
 if [ "$status" = curfew ]; then
   ended=curfew
-  if [ -n "$matched" ]; then
+  if [ "$console_user_active" = 1 ]; then
     write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
   fi
   kill_targets

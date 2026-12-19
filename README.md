@@ -27,7 +27,7 @@ time and quits the game when time is up — **no matter which Roblox account is 
 - Warnings at 10 / 5 / 1 minutes remaining, then the game quits
 - "+30 min today" bonus button (auto-resets tomorrow)
 - Last-7-days usage history
-- Local, administrator-only play log: one diagnostic entry per 30-second tick while Roblox is running
+- Local, administrator-only activity log: one diagnostic entry per 30-second tick while the monitored account is the active Mac user
 - Works for any app by process name (`roblox` by default; add `minecraft` etc.)
 - English / Japanese UI and notifications (auto-detected)
 - **Parent-only settings**: every change requires the macOS administrator password.
