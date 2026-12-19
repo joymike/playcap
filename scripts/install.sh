@@ -32,13 +32,15 @@ CTL_SRC=$(find_src "scripts/ctl.sh" "ctl.sh")
 ACTIVITY_SRC=$(find_src "scripts/activity.sh" "activity.sh")
 REMOTE_SRC=$(find_src "scripts/remote_sync.pl" "remote_sync.pl")
 UPDATE_SRC=$(find_src "scripts/update.sh" "update.sh")
+UPDATE_LOCK_SRC=$(find_src "scripts/update_lock.sh" "update_lock.sh")
 PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.plist" "com.nabehiro.playcap.plist")
 REMOTE_PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.remote.plist" "com.nabehiro.playcap.remote.plist")
 UPDATE_PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.update.plist" "com.nabehiro.playcap.update.plist")
 GUI_SRC=$(find_src "PlayCap.app" "gui/dist/PlayCap.app")
 
 if [ -z "$MONITOR_SRC" ] || [ -z "$CTL_SRC" ] || [ -z "$ACTIVITY_SRC" ] || [ -z "$PLIST_SRC" ] ||
-   [ -z "$REMOTE_SRC" ] || [ -z "$REMOTE_PLIST_SRC" ] || [ -z "$UPDATE_SRC" ] || [ -z "$UPDATE_PLIST_SRC" ]; then
+   [ -z "$REMOTE_SRC" ] || [ -z "$REMOTE_PLIST_SRC" ] || [ -z "$UPDATE_SRC" ] ||
+   [ -z "$UPDATE_LOCK_SRC" ] || [ -z "$UPDATE_PLIST_SRC" ]; then
   echo "Error: package files missing. Run this from the fully extracted PlayCap folder."
   echo "エラー: 必要ファイルが見つかりません。zip を丸ごと展開したフォルダで実行してください。"
   exit 1
@@ -84,8 +86,9 @@ EOF
 fi
 echo "OK: '$target_user' is a standard user / 標準ユーザーです"
 
-exec 9>>/var/run/com.nabehiro.playcap.update.lock
-/usr/bin/lockf -t 15 9
+# shellcheck source=scripts/update_lock.sh
+. "$UPDATE_LOCK_SRC"
+lock_updates 15 || { echo "Cannot acquire the PlayCap update lock." >&2; exit 1; }
 launchctl bootout system "$UPDATE_PLIST_DST" 2>/dev/null || true
 
 # ---- remove legacy RobloxLimit install (if present) ----
@@ -105,6 +108,7 @@ install -m 755 -o root -g wheel "$MONITOR_SRC" "$LIBEXEC/monitor.sh"
 install -m 755 -o root -g wheel "$CTL_SRC" "$LIBEXEC/ctl.sh"
 install -m 644 -o root -g wheel "$REMOTE_SRC" "$LIBEXEC/remote_sync.pl"
 install -m 755 -o root -g wheel "$UPDATE_SRC" "$LIBEXEC/update.sh"
+install -m 644 -o root -g wheel "$UPDATE_LOCK_SRC" "$LIBEXEC/update_lock.sh"
 printf '%s\n' "$version" > "$LIBEXEC/VERSION"
 chown root:wheel "$LIBEXEC/VERSION"
 chmod 644 "$LIBEXEC/VERSION"

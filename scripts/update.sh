@@ -63,7 +63,7 @@ apply_release() {
   local pkg="$1" i mode
   for ((i=0; i<${#sources[@]}-1; i++)); do
     case "${sources[i]}" in
-      scripts/activity.sh|scripts/remote_sync.pl|daemon/*|VERSION) mode=644 ;;
+      scripts/activity.sh|scripts/remote_sync.pl|scripts/update_lock.sh|daemon/*|VERSION) mode=644 ;;
       *) mode=755 ;;
     esac
     install -S -m "$mode" "$pkg/${sources[i]}" "${destinations[i]}" &&
@@ -136,10 +136,10 @@ update_locked() (
   fi
 
   sources=(scripts/activity.sh scripts/monitor.sh scripts/ctl.sh scripts/remote_sync.pl
-    scripts/update.sh daemon/"$LABEL.plist" daemon/"$LABEL.remote.plist"
+    scripts/update.sh scripts/update_lock.sh daemon/"$LABEL.plist" daemon/"$LABEL.remote.plist"
     daemon/"$LABEL.update.plist" VERSION PlayCap.app)
   destinations=("$LIBEXEC/activity.sh" "$LIBEXEC/monitor.sh" "$LIBEXEC/ctl.sh" "$LIBEXEC/remote_sync.pl"
-    "$LIBEXEC/update.sh" "$DAEMONS/$LABEL.plist" "$DAEMONS/$LABEL.remote.plist"
+    "$LIBEXEC/update.sh" "$LIBEXEC/update_lock.sh" "$DAEMONS/$LABEL.plist" "$DAEMONS/$LABEL.remote.plist"
     "$DAEMONS/$LABEL.update.plist" "$LIBEXEC/VERSION" "$GUI")
   mkdir -p "$work/extract" "$work/backup" || return 1
   if ! tar -xf "$work/installer.zip" -C "$work/extract" -- "${sources[@]/#/PlayCap/}"; then
@@ -176,7 +176,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin
   unset PLAYCAP_DIR
   umask 077
-  exec 9>>/var/run/com.nabehiro.playcap.update.lock
-  /usr/bin/lockf -s -t 0 9 || exit 0
-  update_locked
+  # shellcheck source=scripts/update_lock.sh
+  . "$LIBEXEC/update_lock.sh" || exit 1
+  if lock_updates 0; then
+    update_locked
+  else
+    result=$?
+    [ "$result" = 75 ] || exit "$result"
+  fi
 fi

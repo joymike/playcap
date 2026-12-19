@@ -13,7 +13,8 @@ rm -rf dist
 mkdir -p "$PKG/scripts" "$PKG/daemon"
 printf '%s\n' "$VERSION" > "$PKG/VERSION"
 
-cp scripts/monitor.sh scripts/ctl.sh scripts/activity.sh scripts/remote_sync.pl scripts/update.sh "$PKG/scripts/"
+cp scripts/monitor.sh scripts/ctl.sh scripts/activity.sh scripts/remote_sync.pl \
+  scripts/update.sh scripts/update_lock.sh "$PKG/scripts/"
 cp scripts/install.sh scripts/uninstall.sh "$PKG/"
 cp installer/Install.command installer/Uninstall.command "$PKG/"
 cp daemon/com.nabehiro.playcap*.plist "$PKG/daemon/"

@@ -16,10 +16,12 @@ if [ "$(id -u)" != "0" ]; then
   exit 1
 fi
 
-lock_updates() {
-  exec 9>>/var/run/com.nabehiro.playcap.update.lock && /usr/bin/lockf -t 15 9
-}
-lock_updates || exit 1
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+UPDATE_LOCK_SRC="$SCRIPT_DIR/scripts/update_lock.sh"
+[ -f "$UPDATE_LOCK_SRC" ] || UPDATE_LOCK_SRC="$SCRIPT_DIR/update_lock.sh"
+# shellcheck source=scripts/update_lock.sh
+. "$UPDATE_LOCK_SRC" || exit 1
+lock_updates 15 || { echo "Cannot acquire the PlayCap update lock." >&2; exit 1; }
 launchctl bootout system "$UPDATE_PLIST" 2>/dev/null || true
 launchctl bootout system "$PLIST" 2>/dev/null || true
 launchctl bootout system "$REMOTE_PLIST" 2>/dev/null || true

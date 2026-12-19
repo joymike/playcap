@@ -21,7 +21,23 @@ done
 chmod 600 "$APP_DIR/remote.conf"
 cp -pR "$APP_DIR" "$UPDATE_TEST/original-data"
 cp "$REPO"/daemon/*.plist "$PKG_TEST/daemon/"
-cp "$REPO"/scripts/{activity.sh,remote_sync.pl,update.sh} "$PKG_TEST/scripts/"
+cp "$REPO"/scripts/{activity.sh,remote_sync.pl,update.sh,update_lock.sh} "$PKG_TEST/scripts/"
+
+# shellcheck source=scripts/update_lock.sh
+. "$REPO/scripts/update_lock.sh"
+UPDATE_LOCK_DIR="$UPDATE_TEST/lock-dir"
+test_update_lock() (
+  umask 022
+  lock_updates 0 || return 1
+  [ "$(stat -f '%u:%Lp' "$UPDATE_LOCK_DIR")" = "$EUID:700" ] || return 1
+  [ "$(stat -f '%u:%Lp' "$UPDATE_LOCK_DIR/lock")" = "$EUID:600" ] || return 1
+  (exec 9>&-; lock_updates 0)
+  [ "$?" = 75 ]
+)
+test_update_lock
+check "update lock is private even with umask 022, and a contender cannot acquire it" "$?"
+(lock_updates 0)
+check "the update lock can be acquired again after the holder exits" "$?"
 
 own_update_files() { :; }
 launchctl() {
@@ -91,7 +107,7 @@ update_locked
 check "new release installs and reloads both daemons" \
   "$([ "$(cat "$LIBEXEC/VERSION")" = 13 ] && grep -qx 'new 13' "$LIBEXEC/monitor.sh" &&
      [ -x "$GUI/Contents/MacOS/PlayCapPanel" ] && [ ! -e "$GUI/old-marker" ] &&
-     grep -qx 13 "$GUI/version-marker" &&
+     grep -qx 13 "$GUI/version-marker" && [ -f "$LIBEXEC/update_lock.sh" ] &&
      grep -Fxq "bootstrap system $DAEMONS/$LABEL.plist" "$UPDATE_TEST/launchctl" &&
      grep -Fxq "bootstrap system $DAEMONS/$LABEL.remote.plist" "$UPDATE_TEST/launchctl"; echo $?)"
 
