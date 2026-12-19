@@ -37,8 +37,13 @@
   .pill{display:inline-block;border-radius:99px;padding:4px 8px;background:var(--soft);color:#42277c;font-size:11px;font-weight:750;text-align:center}
   .hero .pill{background:#e7daff;color:#301968;flex-shrink:0}
   .good{background:#e0f3eb;color:#14543b} .warn{background:#fce7db;color:#862f16}
-  .timeline,.commands,.history{list-style:none;margin:9px 0 0;padding:0}
-  .timeline li,.commands li,.history li{padding:9px 0;border-top:1px solid #efecf4}
+  .timeline,.commands,.history,.app-summary{list-style:none;margin:9px 0 0;padding:0}
+  .timeline li,.commands li,.history li,.app-summary li{padding:9px 0;border-top:1px solid #efecf4}
+  .app-summary li{align-items:start}
+  .app-summary li > span:first-child{overflow-wrap:anywhere}
+  .app-summary small{display:block}
+  .app-summary li > strong{flex-shrink:0;font-variant-numeric:tabular-nums}
+  #timeline-title{margin-top:14px}
   .timeline li{display:grid;grid-template-columns:66px minmax(0,1fr) auto;gap:8px;align-items:start}
   .timeline li.empty{display:block}
   .timeline time{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);padding-top:2px}
@@ -108,13 +113,18 @@
       <p id="command-note" class="notice" role="status"></p>
       <ul id="commands" class="commands" aria-label="Recent requests"></ul>
     </section>
-    <section class="card" aria-labelledby="timeline-title">
+    <section class="card" aria-labelledby="app-summary-title">
       <div id="timeline-head" class="row">
-        <h2 id="timeline-title">Activity timeline</h2>
+        <h2 id="app-summary-title">Daily app summary</h2>
         <select id="day" aria-label="Activity date"></select>
       </div>
+      <p class="sub">Estimated foreground time from 30-second samples, including idle time. This is separate from time charged to the daily cap.</p>
+      <ul id="app-summary" class="app-summary" aria-labelledby="app-summary-title">
+        <li class="empty">No apps recorded for this day.</li>
+      </ul>
+      <h3 id="timeline-title">Activity timeline</h3>
       <p class="sub">One sample about every 30 seconds while the Mac is awake and the monitored account is active, even if no game is running.</p>
-      <ul id="ticks" class="timeline"></ul>
+      <ul id="ticks" class="timeline" aria-labelledby="timeline-title"></ul>
       <button id="more" hidden>Show older samples</button>
     </section>
     <section class="card" aria-labelledby="history-title">
@@ -178,6 +188,7 @@
   ].map(([time,front_app,idle_sec,charged_sec,rule,ended,used_sec]) =>
     ({sampled_at:demoDay+'T'+time+'-07:00',utc_offset_min:-420,front_app,idle_sec,charged_sec,rule,ended,used_sec}));
   const demoCommands = [{action:'bonus_minutes',minutes:15,local_day:demoDay,result:'applied'}];
+  let appSummaryGeneration = 0, appSummaryReport;
 
   function setError(message = '') { byId('error').textContent = message; }
   function data(result) {
@@ -254,21 +265,64 @@
     if (!records.length) byId('ticks').append(item('li','No samples for this day.','empty'));
     byId('more').hidden = !moreAvailable;
   }
+  function queryTicks(device, date, columns, limit, before) {
+    let request = api.from('device_ticks').select(columns).eq('device_id',device).eq('local_day',date)
+      .order('sampled_at',{ascending:false}).order('source_id',{ascending:false}).limit(limit);
+    if (before) {
+      request = request.or('sampled_at.lt."' + before.sampled_at +
+        '",and(sampled_at.eq."' + before.sampled_at + '",source_id.lt.' + before.source_id + ')');
+    }
+    return request;
+  }
+  function renderAppSummary(apps = new Map(), message = 'No apps recorded for this day.') {
+    const list = byId('app-summary');
+    list.replaceChildren(...[...apps].sort(([a,n],[b,m]) => m - n || a.localeCompare(b)).map(([app,count]) => {
+      const line = item('li','','row');
+      const detail = item('span','');
+      detail.append(item('strong',app),item('small',count + (count === 1 ? ' sample' : ' samples')));
+      line.append(detail,item('strong',duration(count * 30)));
+      return line;
+    }));
+    if (!apps.size) list.append(item('li',message,'empty'));
+  }
+  async function loadAppSummary(clear = false) {
+    const version = ++appSummaryGeneration;
+    const device = deviceId, date = day, report = current?.sampled_at;
+    const apps = new Map();
+    if (clear) {
+      appSummaryReport = undefined;
+      renderAppSummary(apps,date ? 'Loading app summary…' : undefined);
+    }
+    const add = rows => {
+      for (const {front_app:app} of rows) {
+        if (app && app !== 'unknown') apps.set(app,(apps.get(app) || 0) + 1);
+      }
+    };
+    try {
+      if (demo) {
+        if (date === demoDay) add(demoRows);
+      } else if (date) {
+        const batchSize = 500;
+        let rows, before;
+        do {
+          rows = data(await queryTicks(device,date,'source_id,sampled_at,front_app',batchSize,before));
+          if (version !== appSummaryGeneration) return;
+          add(rows);
+          before = rows.at(-1);
+        } while (rows.length);
+      }
+      appSummaryReport = report;
+      renderAppSummary(apps);
+    } catch {
+      if (version === appSummaryGeneration) renderAppSummary(undefined,'Could not load the app summary.');
+    }
+  }
   async function loadTicks(older = false) {
     const version = ++generation;
     let query = day === demoDay && demo ? demoRows : [];
-    if (day && !demo) {
-      let request = api.from('device_ticks')
-        .select('source_id,sampled_at,utc_offset_min,front_app,idle_sec,charged_sec,rule,ended,used_sec')
-        .eq('device_id',deviceId).eq('local_day',day).order('sampled_at',{ascending:false})
-        .order('source_id',{ascending:false}).limit(pageSize + 1);
-      if (older && records.length) {
-        const last = records.at(-1);
-        request = request.or('sampled_at.lt."' + last.sampled_at +
-          '",and(sampled_at.eq."' + last.sampled_at + '",source_id.lt.' + last.source_id + ')');
-      }
-      query = data(await request);
-    }
+    if (day && !demo) query = data(await queryTicks(deviceId,day,
+      'source_id,sampled_at,utc_offset_min,front_app,idle_sec,charged_sec,rule,ended,used_sec',
+      pageSize + 1,older ? records.at(-1) : undefined));
     if (version !== generation) return;
     records = (older ? records : []).concat(query.slice(0,pageSize));
     renderTicks(query.length > pageSize);
@@ -277,7 +331,6 @@
     if (needsPassword || (loading && !force) || !deviceId) return;
     const version = ++overview;
     loading = true;
-    const prevDay = day;
     try {
       const [days, commands, device] = demo ? [demoDays,demoCommands,demoUpdateStatus] : (await Promise.all([
         api.from('daily_summaries').select('*').eq('device_id',deviceId)
@@ -287,6 +340,7 @@
         api.from('devices').select('installed_version,last_update_check').eq('id',deviceId).maybeSingle()
       ])).map(data);
       if (version !== overview) return;
+      const prevDay = day;
       const followedCurrentDay = day === current?.local_day;
       current = days[0];
       updateStatus = device;
@@ -294,6 +348,9 @@
       renderSummary();
       renderDays(days);
       renderCommands(commands);
+      if (force || day !== prevDay || (day === current?.local_day && current?.sampled_at !== appSummaryReport)) {
+        void loadAppSummary(force || day !== prevDay);
+      }
       if (force || day !== prevDay || (day === current?.local_day && records.length <= pageSize && !byId('more').disabled)) await loadTicks();
     } catch {
       if (version === overview) setError('Could not refresh the dashboard. Check your connection and try again.');
@@ -326,12 +383,14 @@
     records = [];
     ++generation;
     renderSummary(); renderDays([]); renderCommands([]); renderTicks(false);
+    void loadAppSummary(true);
     await refresh(true);
   };
   byId('day').onchange = async event => {
     day = event.target.value;
     records = [];
     renderTicks(false);
+    void loadAppSummary(true);
     try { await loadTicks(); } catch { setError('Could not load samples for this day.'); }
   };
   byId('more').onclick = async () => {
