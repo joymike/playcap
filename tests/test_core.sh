@@ -668,6 +668,28 @@ check "settings report without activity and include only allowlisted fields" \
     END { die unless $. == 1 }
   ' "$MOCK_CURL/settings"; echo $?)"
 
+write_config
+rm -f "$PLAYCAP_DIR/state" "$PLAYCAP_DIR/remote.policy"
+for fixture in 'weekday 5 060 60' 'weekend 6 08 8' 'weekend 7 09 9'; do
+  read -r period test_dow entered expected <<< "$fixture"
+  check "$period limit $entered is interpreted as $expected decimal minutes" \
+    "$(date() {
+        case "${!#}" in
+          +%u) printf '%s\n' "$TEST_DOW" ;;
+          +%H) echo 20 ;;
+          +%M) echo 00 ;;
+          *) command date "$@" ;;
+        esac
+      }
+      export -f date
+      export TEST_DOW="$test_dow"
+      bash "$CTL" "set-$period" "$entered" >/dev/null &&
+        bash "$MON" &&
+        tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "limit_sec=$(( expected * 60 )) " &&
+        bash "$CTL" status --raw | grep -qx "limit_today_min=$expected"
+      echo $?)"
+done
+
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh
 . "$REPO/tests/updater_cases.sh"
