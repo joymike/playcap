@@ -1,6 +1,6 @@
 #!/bin/bash
 # PlayCap installer - run on the child's Mac from a PARENT ADMIN account.
-# Usage: sudo ./install.sh
+# Usage: sudo ./install.sh [--upgrade]
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -56,15 +56,31 @@ echo "=== PlayCap Installer ==="
 echo "This Mac: $(sw_vers -productName) $(sw_vers -productVersion) / $(uname -m)"
 echo ""
 
-# ---- choose the child's account ----
-echo "User accounts on this Mac / この Mac のユーザー一覧:"
-candidates=$(dscl . -list /Users | grep -v '^_' | grep -Ev '^(root|daemon|nobody)$')
-echo "$candidates" | sed 's/^/  - /'
-echo ""
-printf "Enter the CHILD's account name / お子さんのアカウント名を入力: "
-read -r target_user
+upgrade=0
+case "${1:-}" in
+  --upgrade)
+    upgrade=1
+    if [ ! -f "$APP_DIR/config" ]; then
+      echo "Error: --upgrade requires an existing PlayCap config." >&2
+      exit 1
+    fi
+    target_user=$(sed -n 's/^target_user=//p' "$APP_DIR/config" | head -1)
+    ;;
+  "") ;;
+  *) echo "Usage: sudo ./install.sh [--upgrade]" >&2; exit 1 ;;
+esac
 
-if ! id -u "$target_user" >/dev/null 2>&1; then
+# ---- choose the child's account ----
+if [ "$upgrade" = 0 ]; then
+  echo "User accounts on this Mac / この Mac のユーザー一覧:"
+  candidates=$(dscl . -list /Users | grep -v '^_' | grep -Ev '^(root|daemon|nobody)$')
+  echo "$candidates" | sed 's/^/  - /'
+  echo ""
+  printf "Enter the CHILD's account name / お子さんのアカウント名を入力: "
+  read -r target_user
+fi
+
+if [ -z "$target_user" ] || ! id -u "$target_user" >/dev/null 2>&1; then
   echo "Error: user '$target_user' not found / ユーザーが見つかりません"
   exit 1
 fi
@@ -138,13 +154,18 @@ EOF
     echo "デフォルト設定を作成（平日120分 / 休日180分 / 07:00〜21:00）"
   fi
 fi
-"$LIBEXEC/ctl.sh" set-user "$target_user" >/dev/null
+if [ "$upgrade" = 0 ]; then
+  "$LIBEXEC/ctl.sh" set-user "$target_user" >/dev/null
+fi
 chown root:wheel "$APP_DIR" "$APP_DIR/config"
 chmod 755 "$APP_DIR"
 chmod 644 "$APP_DIR/config"
 
 if [ ! -e "$APP_DIR/update.conf" ]; then
   (umask 077; printf 'enabled=1\nrepository=joymike/playcap\n' > "$APP_DIR/update.conf")
+elif [ "$upgrade" = 1 ]; then
+  sed -i '' '/^enabled=/d' "$APP_DIR/update.conf"
+  printf 'enabled=1\n' >> "$APP_DIR/update.conf"
 fi
 chown root:wheel "$APP_DIR/update.conf"
 chmod 600 "$APP_DIR/update.conf"
@@ -155,7 +176,7 @@ if [ -n "$GUI_SRC" ]; then
   rm -rf "/Applications/PlayCap.app"
   cp -R "$GUI_SRC" "/Applications/PlayCap.app"
   chown -R root:wheel "/Applications/PlayCap.app"
-  chmod -R go-w "/Applications/PlayCap.app"
+  chmod -R a+rX,go-w "/Applications/PlayCap.app"
   # Strip quarantine (AirDrop/download) so the self-built app opens without Gatekeeper blocking
   xattr -dr com.apple.quarantine "/Applications/PlayCap.app" 2>/dev/null || true
   echo "GUI installed to /Applications/PlayCap.app"
@@ -176,7 +197,11 @@ echo ""
 echo "=== Install complete / インストール完了 ==="
 launchctl print "system/$LABEL" >/dev/null 2>&1 && echo "Daemon: running (checks every 30s) / 稼働中"
 echo ""
-"$LIBEXEC/ctl.sh" status
+if [ "$upgrade" = 1 ]; then
+  "$LIBEXEC/ctl.sh" status --raw >/dev/null
+else
+  "$LIBEXEC/ctl.sh" status
+fi
 echo ""
 echo "Settings: open /Applications/PlayCap.app, or run: sudo playcap --help"
 echo "設定変更: /Applications/PlayCap.app を開く、または sudo playcap --help"

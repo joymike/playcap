@@ -4,6 +4,24 @@ PlayCap still enforces limits locally when the Mac is offline. This optional
 setup sends diagnostic samples to your own Supabase project. After setup you can
 view them or change today's daily cap from a phone or another computer.
 
+## Upgrading an existing Mac
+
+For the hosted PlayCap dashboard, once an installer supporting `--upgrade` has been
+published on [GitHub Releases](https://github.com/joymike/playcap/releases/latest),
+run the following from the parent’s Mac (replace the SSH destination if needed):
+
+```sh
+ssh -t dad@bosss-macbook-air.local 'f=$(mktemp) && trap "rm -f \"$f\"" EXIT && curl -qfsSL --proto =https --proto-redir =https https://raw.githubusercontent.com/joymike/playcap/main/remote/upgrade.sh -o "$f" && sudo /bin/bash -p "$f"'
+```
+
+Enter the child Mac's administrator password when prompted. The upgrade keeps
+its current monitored account, limits, usage and history, enables automatic
+updates, and configures remote sync. Copy the final 64-character **hash** into
+the device registration step below; do not copy the Mac's device secret. If the
+Mac is already paired with this project, its existing credential is kept.
+
+## Set up Supabase
+
 1. **Create a Supabase project.** The free tier is enough to get started. In its
    SQL Editor, run [supabase.sql](supabase.sql) once. In **Authentication →
    Users**, create and confirm a parent email/password account. Copy that
