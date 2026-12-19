@@ -77,17 +77,33 @@ sub sync_command {
         my $outcome = 'invalid';
         if ($day =~ /\A\d{4}-\d\d-\d\d\z/ &&
             (($action eq 'bonus_minutes' && $minutes =~ /\A(?:15|30|60)\z/) ||
-             ($action =~ /\A(?:disable_limit_today|restore_limit)\z/ && $minutes eq '0'))) {
+             ($action =~ /\A(?:disable_limit_today|restore_limit|reset_today)\z/ && $minutes eq '0'))) {
             $outcome = $day eq $today ? 'applied' : 'expired';
         }
         if ($outcome eq 'applied') {
             if (($policy{date} // '') ne $today) {
                 @policy{qw(date bonus limit_off)} = ($today, 0, 0);
             }
-            if ($action eq 'bonus_minutes') { $policy{bonus} += $minutes * 60 }
+            if ($action eq 'reset_today') {
+                @policy{qw(reset_day reset_pairing)} = ($today, $pairing);
+                $outcome = 'pending';
+            }
+            elsif ($action eq 'bonus_minutes') { $policy{bonus} += $minutes * 60 }
             else { $policy{limit_off} = $action eq 'disable_limit_today' ? 1 : 0 }
         }
         @policy{qw(id outcome)} = ($id, $outcome);
+        return unless write_keys('remote.policy', 0644, %policy);
+    }
+    if ($policy{outcome} eq 'pending') {
+        return unless ($policy{reset_pairing} // '') eq $pairing;
+        my %state = read_keys("$dir/state", 0644);
+        if (($state{reset_id} // '') eq $id) {
+            $policy{outcome} = 'applied';
+        } elsif ($policy{reset_day} ne strftime('%Y-%m-%d', localtime)) {
+            $policy{outcome} = 'expired';
+        } else {
+            return;
+        }
         return unless write_keys('remote.policy', 0644, %policy);
     }
     rpc('device_ack_command', command_id => $id, outcome => $policy{outcome});

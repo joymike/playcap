@@ -88,10 +88,18 @@ check_targets() {
 read_today_state() {
   today=$(date +%F)
   used=0; bonus=0
+  reset_id=$(get reset_id "$STATE")
   if [ "$(get date "$STATE")" = "$today" ]; then
     used=$(get used "$STATE"); used=${used:-0}
     bonus=$(get bonus "$STATE"); bonus=${bonus:-0}
   fi
+}
+
+write_today_state() {
+  {
+    printf 'date=%s\nused=%s\nbonus=%s\nwarned=0\n' "$today" "$1" "$2"
+    if [ -n "$reset_id" ]; then printf 'reset_id=%s\n' "$reset_id"; fi
+  } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
 }
 
 cmd="${1:-status}"
@@ -188,8 +196,7 @@ case "$cmd" in
     need_write; check_int "${2:-}" "bonus minutes"
     read_today_state
     # Rewrite state as today's (prevents the bonus being wiped by the daily reset)
-    printf 'date=%s\nused=%s\nbonus=%s\nwarned=0\n' \
-      "$today" "$used" "$(( bonus + $2 * 60 ))" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    write_today_state "$used" "$(( bonus + $2 * 60 ))"
     chmod 644 "$STATE" 2>/dev/null
     echo "Extended today's limit by $2 min" ;;
   remote)
@@ -226,7 +233,7 @@ case "$cmd" in
   reset-today)
     need_write
     read_today_state
-    printf 'date=%s\nused=0\nbonus=%s\nwarned=0\n' "$today" "$bonus" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    write_today_state 0 "$bonus"
     chmod 644 "$STATE" 2>/dev/null
     echo "Today's usage counter reset" ;;
   set-user)
