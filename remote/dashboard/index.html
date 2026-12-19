@@ -197,7 +197,8 @@
     ['12:40:00','Finder',68,0,'not-running','none',3540]
   ].map(([time,front_app,idle_sec,charged_sec,rule,ended,used_sec]) =>
     ({sampled_at:demoDay+'T'+time+'-07:00',utc_offset_min:-420,front_app,idle_sec,charged_sec,rule,ended,used_sec}));
-  const demoCommands = [{action:'bonus_minutes',minutes:15,local_day:demoDay,result:'applied'}];
+  const demoCommands = [{action:'bonus_minutes',minutes:15,local_day:demoDay,result:'applied',
+    created_at:demoDay+'T19:29:00Z',acked_at:demoDay+'T19:30:00Z'}];
   let appSummaryGeneration = 0, appSummaryReport;
 
   function setError(message = '') { byId('error').textContent = message; }
@@ -270,12 +271,22 @@
     if (!days.length) byId('history').append(item('li','No reports yet.','empty'));
   }
   function renderCommands(commands) {
+    const dateTime = date => date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
     byId('commands').replaceChildren(...commands.map(row => {
       const line = item('li','','row');
       const label = actions[row.action] || '+' + row.minutes + ' min';
       const result = row.result || 'pending';
-      line.append(item('small',label + ' · ' + row.local_day),
-        item('span',({applied:'Applied',expired:'Expired',invalid:'Rejected',pending:'Pending'})[result],
+      const sent = new Date(row.created_at);
+      let status = ({applied:'Applied',expired:'Expired',invalid:'Rejected',pending:'Pending'})[result];
+      if (row.acked_at) {
+        const ack = new Date(row.acked_at);
+        status += ' · ' + (ack.toDateString() === sent.toDateString()
+          ? ack.toLocaleTimeString(undefined,{timeStyle:'short'}) : dateTime(ack));
+      }
+      const detail = item('small',label + ' · Sent ' + dateTime(sent));
+      detail.append(document.createElement('br'), 'For Mac day ' + row.local_day);
+      line.append(detail,
+        item('span',status,
           'pill ' + (result === 'applied' ? 'good' : /expired|invalid/.test(result) ? 'warn' : '')));
       return line;
     }));
@@ -366,7 +377,7 @@
       const [days, commands, device] = demo ? [demoDays,demoCommands,demoUpdateStatus] : (await Promise.all([
         api.from('daily_summaries').select('*').eq('device_id',deviceId)
           .order('sampled_at',{ascending:false}).order('local_day',{ascending:false}).limit(14),
-        api.from('commands').select('local_day,action,minutes,result').eq('device_id',deviceId)
+        api.from('commands').select('local_day,action,minutes,result,created_at,acked_at').eq('device_id',deviceId)
           .order('sequence',{ascending:false}).limit(5),
         api.from('devices').select('installed_version,last_update_check,settings').eq('id',deviceId).maybeSingle()
       ])).map(data);
@@ -450,7 +461,8 @@
         if (demoBase.status !== 'curfew' && demoBase.status !== 'disabled') {
           demoBase.status = demoBase.limit_off ? 'limit-off' : demoBase.limit_sec <= demoBase.used_sec ? 'blocked' : 'idle';
         }
-        demoCommands.unshift({...row,result:'applied'});
+        const now = new Date().toISOString();
+        demoCommands.unshift({...row,result:'applied',created_at:now,acked_at:now});
         demoCommands.splice(5);
       } else data(await api.from('commands').insert(row));
       byId('command-note').textContent = demo ? 'Demo request applied.' : 'Request queued. The Mac will apply it when it checks in.';
