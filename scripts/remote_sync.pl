@@ -4,6 +4,7 @@ use warnings;
 use Digest::SHA qw(sha256_hex);
 use Encode qw(decode_utf8);
 use Fcntl qw(:mode);
+use FindBin qw($RealBin);
 use File::Temp qw(tempfile);
 use IPC::Open2;
 use JSON::PP qw(encode_json decode_json);
@@ -109,6 +110,23 @@ sub sync_command {
     rpc('device_ack_command', command_id => $id, outcome => $policy{outcome});
 }
 
+sub read_version_number {
+    my ($path) = @_;
+    open my $fh, '<', $path or return;
+    my $value = <$fh> // '';
+    chomp $value;
+    return unless $value =~ /\A(?:0|[1-9][0-9]{0,11})\z/;
+    return 0 + $value;
+}
+
+sub sync_update_status {
+    my $version = read_version_number("$RealBin/VERSION");
+    return unless defined $version;
+    my $stamp = read_version_number("$dir/.update-checked");
+    rpc('device_report_update_status', installed_version => $version,
+        last_update_check_epoch => $stamp);
+}
+
 sub front_app {
     my ($value) = @_;
     if ($value =~ s/\A\$'(.*)'\z/$1/) {
@@ -177,3 +195,4 @@ sub sync_ticks {
 
 sync_command();
 sync_ticks();
+sync_update_status();

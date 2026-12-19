@@ -7,7 +7,9 @@ create table public.devices (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users(id) on delete cascade,
   name text not null,
-  secret_hash text not null unique
+  secret_hash text not null unique,
+  installed_version bigint,
+  last_update_check timestamptz
 );
 
 create table public.device_ticks (
@@ -65,6 +67,7 @@ alter table public.commands enable row level security;
 revoke all on public.devices, public.device_ticks, public.daily_summaries, public.commands
   from public, anon, authenticated;
 grant select (id, name, owner_id) on public.devices to authenticated;
+grant select (installed_version, last_update_check) on public.devices to authenticated;
 grant select on public.device_ticks, public.daily_summaries, public.commands to authenticated;
 grant insert (device_id, local_day, action, minutes) on public.commands to authenticated;
 create policy own_devices on public.devices for select to authenticated
@@ -96,6 +99,19 @@ begin
 end;
 $$;
 revoke all on function public.playcap_device(text) from public, anon, authenticated;
+
+create or replace function public.device_report_update_status(
+  device_secret text, installed_version bigint, last_update_check_epoch bigint
+) returns void
+language sql security definer set search_path = '' as $$
+  update public.devices d
+  set installed_version = $2, last_update_check = coalesce(to_timestamp($3), d.last_update_check)
+  where d.id = public.playcap_device($1)
+    and (d.installed_version is distinct from $2
+      or ($3 is not null and d.last_update_check is distinct from to_timestamp($3)));
+$$;
+revoke all on function public.device_report_update_status(text,bigint,bigint) from public, anon, authenticated;
+grant execute on function public.device_report_update_status(text,bigint,bigint) to anon;
 
 create function public.device_push_ticks(device_secret text, rows jsonb) returns void
 language plpgsql security definer set search_path = '' as $$
