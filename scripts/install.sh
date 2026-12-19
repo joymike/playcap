@@ -176,7 +176,7 @@ if [ -n "$GUI_SRC" ]; then
   rm -rf "/Applications/PlayCap.app"
   cp -R "$GUI_SRC" "/Applications/PlayCap.app"
   chown -R root:wheel "/Applications/PlayCap.app"
-  chmod -R go-w "/Applications/PlayCap.app"
+  chmod -R a+rX,go-w "/Applications/PlayCap.app"
   # Strip quarantine (AirDrop/download) so the self-built app opens without Gatekeeper blocking
   xattr -dr com.apple.quarantine "/Applications/PlayCap.app" 2>/dev/null || true
   echo "GUI installed to /Applications/PlayCap.app"
