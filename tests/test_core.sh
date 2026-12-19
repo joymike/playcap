@@ -454,6 +454,7 @@ printf '%s\n' '#!/bin/bash' 'body=$(cat)' 'case "${!#}" in' \
   '*/device_fetch_commands) cat "$MOCK_CURL/commands" ;;' \
   '*/device_push_ticks) [ ! -f "$MOCK_CURL/offline" ] || exit 7; printf "%s\n" "$body" >> "$MOCK_CURL/pushes" ;;' \
   '*/device_ack_command) printf "%s\n" "$body" >> "$MOCK_CURL/acks"; [ ! -f "$MOCK_CURL/noack" ] ;;' \
+  '*/device_report_settings) printf "%s\n" "$body" >> "$MOCK_CURL/settings" ;;' \
   '*/device_report_update_status) printf "%s\n" "$body" >> "$MOCK_CURL/update-status" ;;' \
   '*) exit 1 ;; esac' > "$WORK/bin/curl"
 chmod +x "$WORK/bin/curl"
@@ -650,6 +651,22 @@ check "version and last successful check report without any activity samples" \
     END { die unless $. == 2 }
   ' "$MOCK_CURL/update-status"; echo $?)"
 rm "$PLAYCAP_DIR/.update-checked"
+
+printf '%s\n' enabled=0 weekday_limit_min=45 weekend_limit_min=90 allowed_start=08:00 \
+  allowed_end=20:30 targets=roblox,Chess target_user=player input_idle_sec=75 \
+  ignored_config=not-uploaded > "$PLAYCAP_DIR/config"
+chmod 644 "$PLAYCAP_DIR/config"
+: > "$MOCK_CURL/settings"
+sync_remote
+check "settings report without activity and include only allowlisted fields" \
+  "$(/usr/bin/perl -MJSON::PP -ne '
+    my $r = decode_json($_);
+    die unless keys(%$r) == 9 && exists $r->{enabled} && !$r->{enabled} &&
+      $r->{weekday_limit_min} == 45 && $r->{weekend_limit_min} == 90 &&
+      $r->{allowed_start} eq "08:00" && $r->{allowed_end} eq "20:30" &&
+      $r->{targets} eq "roblox,Chess" && $r->{target_user} eq "player" && $r->{input_idle_sec} == 75;
+    END { die unless $. == 1 }
+  ' "$MOCK_CURL/settings"; echo $?)"
 
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh

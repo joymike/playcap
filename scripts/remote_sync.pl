@@ -127,6 +127,28 @@ sub sync_update_status {
         last_update_check_epoch => $stamp);
 }
 
+sub sync_settings {
+    my %local = read_keys("$dir/config", 0644);
+    return unless %local;
+    my %settings = (
+        enabled => ($local{enabled} // '1') eq '1' ? JSON::PP::true : JSON::PP::false,
+        allowed_start => $local{allowed_start} // '07:00',
+        allowed_end => $local{allowed_end} // '21:00',
+        targets => $local{targets} // 'roblox',
+        target_user => $local{target_user} // '',
+    );
+    for my $key (qw(allowed_start allowed_end targets target_user)) {
+        $settings{$key} = decode_utf8($settings{$key});
+    }
+    for my $key (qw(weekday_limit_min weekend_limit_min)) {
+        my $minutes = $local{$key} // ($key eq 'weekday_limit_min' ? 120 : 180);
+        $settings{$key} = $minutes =~ /\A[0-9]{1,15}\z/ ? 0 + $minutes : undef;
+    }
+    my $idle = $local{input_idle_sec} // '';
+    $settings{input_idle_sec} = $idle =~ /\A[0-9]{1,9}\z/ && $idle >= 30 ? 0 + $idle : 120;
+    rpc('device_report_settings', %settings);
+}
+
 sub front_app {
     my ($value) = @_;
     if ($value =~ s/\A\$'(.*)'\z/$1/) {
@@ -196,3 +218,4 @@ sub sync_ticks {
 sync_command();
 sync_ticks();
 sync_update_status();
+sync_settings();

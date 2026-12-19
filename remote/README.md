@@ -94,7 +94,11 @@ the [reset migration](migrations/001_reset_today.sql) and an updated Mac before
 using this dashboard control. The device card also shows the installed PlayCap
 version and last successful update check, when reported by the Mac. Existing
 deployments need the [update status migration](migrations/002_device_update_status.sql)
-before publishing this dashboard.
+before publishing this dashboard. **Settings on this Mac** shows the last
+reported local limits, allowed hours, monitored account and apps, and input-idle
+threshold. It does not change settings on the Mac. Apply the
+[device settings migration](migrations/003_device_settings.sql) before
+publishing the dashboard that includes this section.
 
 Run `sudo playcap remote off` to stop syncing. Previously applied changes
 still expire at midnight. To revoke this Mac's access and delete its uploaded

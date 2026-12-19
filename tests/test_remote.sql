@@ -14,6 +14,8 @@ grant usage on schema auth to authenticated;
 \ir ../remote/migrations/001_reset_today.sql
 \ir ../remote/migrations/002_device_update_status.sql
 \ir ../remote/migrations/002_device_update_status.sql
+\ir ../remote/migrations/003_device_settings.sql
+\ir ../remote/migrations/003_device_settings.sql
 begin;
 insert into auth.users values
   ('00000000-0000-0000-0000-000000000001'),
@@ -27,6 +29,14 @@ insert into public.devices values
 set local role anon;
 do $$
 begin
+  begin
+    perform public.device_report_settings(repeat('c',64), true, 45, 90, '08:00', '20:30', 'roblox', 'player', 75);
+    raise exception 'wrong device secret can report settings';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform settings from public.devices;
+    raise exception 'anon can read settings';
+  exception when insufficient_privilege then null; end;
   begin
     perform * from public.device_ticks;
     raise exception 'anon can read ticks';
@@ -55,6 +65,7 @@ begin
 end;
 $$;
 
+select public.device_report_settings(repeat('a',64), false, 45, 90, '08:00', '20:30', 'roblox,Chess', 'player', 75);
 select public.device_report_update_status(repeat('a',64), 5, null);
 select public.device_report_update_status(repeat('a',64), 5, 1800000000);
 select public.device_report_update_status(repeat('a',64), 6, null);
@@ -78,6 +89,8 @@ begin
     or exists (select from public.daily_summaries) then raise exception 'cross-parent data leak'; end if;
   if exists (select from public.devices where installed_version is not null or last_update_check is not null)
     then raise exception 'update status leaked to another parent or updated another device'; end if;
+  if exists (select from public.devices where settings is not null)
+    then raise exception 'settings leaked to another parent or updated another device'; end if;
   begin
     insert into public.commands (device_id,local_day,action,minutes)
       values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
@@ -94,6 +107,10 @@ begin
     then raise exception 'tick deduplication or daily summary failed'; end if;
   if not exists (select from public.devices where installed_version = 6 and last_update_check = to_timestamp(1800000000))
     then raise exception 'reporting a new version without a stamp did not preserve check history'; end if;
+  if not exists (select from public.devices where settings =
+      '{"enabled":false,"weekday_limit_min":45,"weekend_limit_min":90,"allowed_start":"08:00",
+        "allowed_end":"20:30","targets":"roblox,Chess","target_user":"player","input_idle_sec":75}'::jsonb)
+    then raise exception 'owner cannot read reported settings'; end if;
   begin
     perform secret_hash from public.devices;
     raise exception 'parent can read secret hash';
