@@ -54,9 +54,10 @@ write_play_log() (
 )
 
 log_tick() {
+  [ -n "$matched" ] || return 0
   local fields
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \
-    "${matched:-none}" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
+    "$matched" "${front_app:-unknown}" "${last_input:-unknown}" "$charged_sec" "$rule" "$ended"
   if [ -n "$pairing" ]; then
     fields="pairing=$pairing used_sec=$used limit_sec=$limit_sec limit_off=${limit_off:-0} status=$status idle_sec=${idle_sec:-unknown} $fields"
   fi
@@ -99,8 +100,8 @@ elif [ -n "$target_user" ] && uid=$(id -u "$target_user" 2>/dev/null); then
   pidlist=${pids//$'\n'/,}
   if [ -n "$pidlist" ]; then
     matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
-      {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
-       printf "%s%s:%s", sep, $0, pid; sep=","}')
+      {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "")}
+      tolower($0) == "robloxplayer" {printf "%s%s:%s", sep, $0, pid; sep=","}')
   fi
   idle_limit=$(parse_idle_limit "$input_idle_sec") || idle_limit=120
   sample_activity "$uid" "$pidlist" "$idle_limit" "$cpu_threshold" && active=1
@@ -228,7 +229,9 @@ if [ -z "$pids" ]; then
 fi
 if [ "$status" = curfew ]; then
   ended=curfew
-  write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
+  if [ -n "$matched" ]; then
+    write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
+  fi
   kill_targets
   save_state
   notify curfew

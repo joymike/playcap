@@ -96,13 +96,14 @@ check "3 charged tick entries include process, front app and input fields" \
 kill -0 "$RB_PID" 2>/dev/null
 check "process survives under the limit" "$?"
 
-echo "=== Test 2: no counting while stopped ==="
+echo "=== Test 2: no counting or logging while stopped ==="
 stop_all
+before_log=$(cksum < "$PLAYCAP_DIR/play.log")
 bash "$MON"
 used=$(get_state used)
 check "used stays 90 (got: $used)" "$([ "$used" = "90" ]; echo $?)"
-tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'event=tick matched=none .*charged_sec=0 rule=not-running ended=none$'
-check "stopped tick is logged without a charge" "$?"
+check "stopped tick leaves the play log unchanged" \
+  "$([ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
 
 echo "=== Test 3: killed when over the limit ==="
 start_active RobloxPlayer; RB_PID=$LAST_PID
@@ -158,12 +159,15 @@ echo "=== Test 7: disabled -> no-op ==="
 start_active RobloxPlayer; RB_PID=$LAST_PID
 sed -i '' 's/^enabled=.*/enabled=0/' "$PLAYCAP_DIR/config"
 before=$(get_state used)
+before_log=$(cksum < "$PLAYCAP_DIR/play.log")
 bash "$MON"
 after=$(get_state used)
 kill -0 "$RB_PID" 2>/dev/null
 alive=$?
 check "no counting, no kill while OFF (used: $before->$after, alive=$alive)" \
   "$([ "$before" = "$after" ] && [ "$alive" = "0" ]; echo $?)"
+check "disabled monitor does not log even while Roblox is running" \
+  "$([ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
 stop_all
 
 echo "=== Test 8: multiple targets ==="
@@ -171,6 +175,7 @@ rm -f "$PLAYCAP_DIR/state"
 write_config
 sed -i '' 's/^targets=.*/targets=roblox,minecraft/' "$PLAYCAP_DIR/config"
 start_active MinecraftGame; MC_PID=$LAST_PID
+before_log=$(cksum < "$PLAYCAP_DIR/play.log")
 bash "$MON"
 used=$(get_state used)
 check "minecraft pattern counts too (used=$used)" "$([ "$used" = "30" ]; echo $?)"
@@ -179,6 +184,8 @@ bash "$MON"
 sleep 0.5
 kill -0 "$MC_PID" 2>/dev/null
 check "minecraft process killed over limit" "$([ "$?" != "0" ]; echo $?)"
+check "other configured games are enforced but not logged" \
+  "$([ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
 stop_all
 
 echo "=== Test 9: PlayCap's own processes are excluded ==="
@@ -246,12 +253,15 @@ bash "$CTL" set-weekday abc 2>/dev/null
 check "set-weekday rejects non-numeric" "$([ "$?" != "0" ]; echo $?)"
 
 echo "=== Test 11: play log rotation ==="
+write_config
 dd if=/dev/zero of="$PLAYCAP_DIR/play.log" bs=1048576 count=2 2>/dev/null
+start_idle RobloxPlayer
 bash "$MON"
 check "rotated log keeps one previous file and starts a private new log" \
   "$([ "$(stat -f %z "$PLAYCAP_DIR/play.log.1")" = "2097152" ] &&
      [ "$(stat -f %Lp "$PLAYCAP_DIR/play.log")" = "600" ] &&
      [ "$(wc -l < "$PLAYCAP_DIR/play.log" | tr -d ' ')" = "1" ]; echo $?)"
+stop_all
 
 echo "=== Test 12: foreground play with recent input, regardless of CPU ==="
 rm -f "$PLAYCAP_DIR/state"
@@ -474,6 +484,10 @@ check "past-day action expires without removing today's override" \
   "$(grep -qx 'limit_off=1' "$PLAYCAP_DIR/remote.policy" && tail -n 1 "$MOCK_CURL/acks" | grep -q '"outcome":"expired"'; echo $?)"
 
 write_config
+background_tick 20 00
+sync_remote
+check "paired Mac with no Roblox process creates or uploads no sample" \
+  "$([ ! -e "$PLAYCAP_DIR/play.log" ] && [ ! -e "$MOCK_CURL/pushes" ]; echo $?)"
 printf 'date=%s\nused=99999\nbonus=60\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
 start_idle RobloxPlayer; RB_PID=$LAST_PID
 TEST_SESSION="$RB_PID|unknown|yes|no|Roblox Player"
@@ -487,18 +501,23 @@ check "curfew still terminates during a daily cap override" \
   "$(! kill -0 "$RB_PID" && tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'status=curfew .*ended=curfew$'; echo $?)" 2>/dev/null
 stop_all
 
+last_tick=$(tail -n 1 "$PLAYCAP_DIR/play.log")
+printf '%s\n' "$last_tick" "$last_tick" | sed \
+  -e '1s/matched=RobloxPlayer:[0-9]*/matched=none/' \
+  -e '2s/matched=RobloxPlayer:[0-9]*/matched=MinecraftGame:123/' >> "$PLAYCAP_DIR/play.log"
 touch "$MOCK_CURL/offline"
 sync_remote
 check "offline upload does not advance cursor" "$([ ! -e "$PLAYCAP_DIR/remote.cursor" ]; echo $?)"
 rm "$MOCK_CURL/offline"
 sync_remote
 sync_remote
-check "successful upload includes usage and decoded app, skips end event and does not replay" \
+check "successful upload includes usage and decoded app, skips end events and non-Roblox ticks, and does not replay" \
   "$(/usr/bin/perl -MJSON::PP -ne '
     my $rows = decode_json($_)->{rows}; die unless @$rows == 2 && $. == 1;
     die unless $rows->[0]{front_app} eq "Roblox Player" && $rows->[0]{used_sec} == 100029 &&
       $rows->[0]{idle_sec} == 1 && $rows->[1]{ended} eq "curfew";
   ' "$MOCK_CURL/pushes" && [ "$(wc -l < "$MOCK_CURL/pushes" | tr -d ' ')" = 1 ]; echo $?)"
+start_idle RobloxPlayer
 background_tick 20 00
 mv "$PLAYCAP_DIR/play.log" "$PLAYCAP_DIR/play.log.1"
 background_tick 20 01
@@ -513,6 +532,7 @@ check "restore clears only the override, not today's bonus" \
      grep -qx 'bonus=1800' "$PLAYCAP_DIR/remote.policy"; echo $?)"
 
 printf '[]\n' > "$MOCK_CURL/commands"
+sed -i '' 's/^used=.*/used=0/' "$PLAYCAP_DIR/state"
 touch "$MOCK_CURL/offline"
 TEST_SESSION="$$|unknown|yes|no|Old pairing" background_tick 20 02
 sync_remote
@@ -529,6 +549,7 @@ check "re-pairing uploads only samples collected for the new pairing" \
     exit 1 unless $. == 1 && $body->{device_secret} eq sprintf("%064d",1)
       && @{$body->{rows}} == 1 && $body->{rows}[0]{front_app} eq "New pairing";
   ' "$MOCK_CURL/pushes" && [ -s "$MOCK_CURL/pushes" ]; echo $?)"
+stop_all
 
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh

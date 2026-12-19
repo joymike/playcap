@@ -1,8 +1,8 @@
 # Set up the parent dashboard
 
 PlayCap still enforces limits locally when the Mac is offline. This optional
-setup sends diagnostic samples to your own Supabase project. After setup you can
-view them or change today's daily cap from a phone or another computer.
+setup sends Roblox diagnostic samples to your own Supabase project. After setup
+you can view them or change today's daily cap from a phone or another computer.
 
 ## Upgrading an existing Mac
 
@@ -71,14 +71,15 @@ The timeline reports what the Mac sampled and why each tick did or did not
 count. “No recent input” and “Game not frontmost” are not charged; “Used CPU
 fallback” means the Mac couldn't confirm the normal activity signals and used
 CPU usage instead. An end marker distinguishes the daily cap from curfew.
-A gap is not proof of inactivity: the Mac may have been asleep or offline, and
-only the two most recent local log files are available for retry. Only
+A gap can mean Roblox wasn't running, but the Mac may also have been asleep or
+offline. Only the two most recent local log files are available for retry. Only
 diagnostics recorded for the current pairing are uploaded. When transferring
 a Mac to another parent, register a new device secret and rerun setup;
 pending diagnostics from the previous pairing stay on the Mac.
 
 Extra time, pausing the daily cap and restoring it apply only on the
-Mac's local day shown on the request. They take effect when the Mac
+Mac's local day shown on the request. Dashboard controls become available
+after the first sample for that day. Requests take effect when the Mac
 checks in (normally within a minute while awake and online). “Pending” means
 the dashboard has not received acknowledgement. An offline request that
 reaches the Mac on a later day expires. Curfew still applies when the daily

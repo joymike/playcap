@@ -109,6 +109,8 @@ sub front_app {
 
 sub parse_tick {
     my ($line, $source_id) = @_;
+    my ($matched) = $line =~ / event=tick matched=(.*?) front_app=/;
+    return unless defined $matched && $matched =~ /(?:\A|,)RobloxPlayer:\d+(?:,|\z)/i;
     return unless $line =~ /\A((\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d)([+-])(\d\d)(\d\d)
         \ pairing=\Q$pairing\E
         \ used_sec=(\d+)\ limit_sec=(\d+)\ limit_off=([01])\ status=([a-z-]+)\ idle_sec=(\d+|unknown)
