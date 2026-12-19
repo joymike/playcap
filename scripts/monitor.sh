@@ -155,7 +155,8 @@ fi
 if [ "$s_date" != "$today" ]; then
   if [ -n "$s_date" ] && { [ "$reset_pending" = 1 ] ||
      { [ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ]; }; }; then
-    echo "$s_date used_min=$(( used / 60 ))" >> "$USAGE_LOG" || exit 1
+    echo "$s_date used_min=$(( used / 60 ))" >> "$USAGE_LOG" ||
+      printf 'PlayCap: could not archive usage for %s\n' "$s_date" >&2
   fi
   used=0; bonus=0; warned=0
 fi

@@ -581,6 +581,22 @@ check "a reset while monitoring is disabled archives prior-day usage exactly onc
   "$([ "$(get_state date)" = "$(date +%F)" ] && [ "$(get_state used)" = 0 ] &&
      [ "$(grep -Fxc '2020-01-01 used_min=7' "$PLAYCAP_DIR/usage.log")" = 1 ]; echo $?)"
 
+write_config
+printf 'date=2020-01-01\nused=420\nbonus=0\nwarned=0\n' > "$PLAYCAP_DIR/state"
+mv "$PLAYCAP_DIR/usage.log" "$WORK/history"
+mkdir "$PLAYCAP_DIR/usage.log"
+set_command 12 "$(date +%F)" reset_today 0
+sync_remote
+start_idle RobloxPlayer; RB_PID=$LAST_PID
+background_tick 23 59 2>"$WORK/history-error"
+check "rollover history failure is logged without skipping curfew" \
+  "$(! kill -0 "$RB_PID" && [ "$(get_state date)" = "$(date +%F)" ] &&
+     grep -q 'could not archive usage for 2020-01-01' "$WORK/history-error" &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'rule=reset-today ended=curfew$'; echo $?)" 2>/dev/null
+stop_all
+rmdir "$PLAYCAP_DIR/usage.log"
+mv "$WORK/history" "$PLAYCAP_DIR/usage.log"
+
 echo "=== Test 21: unattended installer updates ==="
 # shellcheck source=tests/updater_cases.sh
 . "$REPO/tests/updater_cases.sh"
