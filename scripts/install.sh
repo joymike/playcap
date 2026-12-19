@@ -27,10 +27,11 @@ find_src() { # $1=candidate1 $2=candidate2
 }
 MONITOR_SRC=$(find_src "scripts/monitor.sh" "monitor.sh")
 CTL_SRC=$(find_src "scripts/ctl.sh" "ctl.sh")
+ACTIVITY_SRC=$(find_src "scripts/activity.sh" "activity.sh")
 PLIST_SRC=$(find_src "daemon/com.nabehiro.playcap.plist" "com.nabehiro.playcap.plist")
 GUI_SRC=$(find_src "PlayCap.app" "gui/dist/PlayCap.app")
 
-if [ -z "$MONITOR_SRC" ] || [ -z "$CTL_SRC" ] || [ -z "$PLIST_SRC" ]; then
+if [ -z "$MONITOR_SRC" ] || [ -z "$CTL_SRC" ] || [ -z "$ACTIVITY_SRC" ] || [ -z "$PLIST_SRC" ]; then
   echo "Error: package files missing. Run this from the fully extracted PlayCap folder."
   echo "エラー: 必要ファイルが見つかりません。zip を丸ごと展開したフォルダで実行してください。"
   exit 1
@@ -80,6 +81,7 @@ fi
 
 # ---- install files ----
 mkdir -p "$APP_DIR" "$LIBEXEC" /usr/local/bin
+install -m 644 -o root -g wheel "$ACTIVITY_SRC" "$LIBEXEC/activity.sh"
 install -m 755 -o root -g wheel "$MONITOR_SRC" "$LIBEXEC/monitor.sh"
 install -m 755 -o root -g wheel "$CTL_SRC" "$LIBEXEC/ctl.sh"
 ln -sf "$LIBEXEC/ctl.sh" /usr/local/bin/playcap
@@ -99,6 +101,7 @@ weekday_limit_min=120
 weekend_limit_min=180
 allowed_start=07:00
 allowed_end=21:00
+input_idle_sec=120
 targets=roblox
 lang=auto
 target_user=$target_user

@@ -14,6 +14,8 @@ PLAY_LOG="$APP_DIR/play.log"
 TICK="${PLAYCAP_TICK:-30}"
 
 [ -r "$CONFIG" ] || exit 0
+# shellcheck source=scripts/activity.sh
+. "$(dirname "$0")/activity.sh"
 
 sample_time=$(date +%s)
 tick_time=$(date -r "$sample_time" '+%Y-%m-%dT%H:%M:%S%z')
@@ -52,6 +54,7 @@ target_user=""
 targets="roblox"
 lang="auto"
 cpu_threshold=5
+input_idle_sec=120
 while IFS='=' read -r k v; do
   case "$k" in
     enabled)            enabled="$v" ;;
@@ -63,6 +66,7 @@ while IFS='=' read -r k v; do
     targets)            targets="$v" ;;
     lang)               lang="$v" ;;
     cpu_threshold)      cpu_threshold="$v" ;;
+    input_idle_sec)     input_idle_sec="$v" ;;
   esac
 done < "$CONFIG"
 
@@ -73,55 +77,16 @@ fi
 [ -n "$target_user" ] || exit 0
 uid=$(id -u "$target_user" 2>/dev/null) || exit 0
 
-console_command() {
-  if [ "$(id -u)" != "$uid" ]; then
-    set -- launchctl asuser "$uid" sudo -n -u "$target_user" "$@"
-  fi
-  # Only the supervisor writes to the tick's stdout, even if a descendant
-  # escapes the process group and keeps the probe's private pipe open.
-  /usr/bin/perl -e '
-    use POSIX qw(setpgid _exit);
-    pipe(my $in, my $out) or exit 1;
-    my $pid = fork();
-    defined($pid) or exit 1;
-    if (!$pid) {
-      defined(setpgid(0, 0)) or _exit(1);
-      close $in;
-      open(STDOUT, ">&", $out) or _exit(1);
-      close $out;
-      exec @ARGV or _exit(1);
-    }
-    close $out;
-    setpgid($pid, $pid);
-    sub abort_probe {
-      kill "KILL", -$pid, $pid;
-      _exit(1);
-    }
-    $SIG{ALRM} = \&abort_probe;
-    alarm 3;
-    my $result = "";
-    while (1) {
-      my $size = sysread($in, my $chunk, 4096);
-      abort_probe() unless defined($size);
-      last unless $size;
-      $result .= $chunk;
-      abort_probe() if length($result) > 16384;
-    }
-    waitpid($pid, 0) == $pid && $? == 0 or exit 1;
-    alarm 0;
-    print $result;
-  ' -- "$@" </dev/null
-}
-
-if [ "$(stat -f %u /dev/console)" = "$uid" ]; then
-  front_asn=$(console_command /usr/bin/lsappinfo front 2>/dev/null) || front_asn=""
-  if [ -n "$front_asn" ]; then
-    front_info=$(console_command /usr/bin/lsappinfo info -only name "$front_asn" 2>/dev/null) || front_info=""
-    front_app=$(printf '%s\n' "$front_info" | sed -n 's/^"LSDisplayName"="\(.*\)"$/\1/p')
-  fi
+pids=$(collect_pids "$uid" "$targets")
+pidlist=${pids//$'\n'/,}
+if [ -n "$pidlist" ]; then
+  matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
+    {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
+     printf "%s%s:%s", sep, $0, pid; sep=","}')
 fi
-idle_sec=$(ioreg -r -k HIDIdleTime -d 1 2>/dev/null \
-  | awk '/"HIDIdleTime" = [0-9]+/ {printf "%.0f\n", int($NF / 1000000000); exit}')
+active=0
+idle_limit=$(parse_idle_limit "$input_idle_sec") || idle_limit=120
+sample_activity "$uid" "$pidlist" "$idle_limit" "$cpu_threshold" && active=1
 if [ -n "$idle_sec" ] && [ "$idle_sec" -le "$sample_time" ]; then
   last_input=$(date -r "$(( sample_time - idle_sec ))" '+%Y-%m-%dT%H:%M:%S%z')
 fi
@@ -154,66 +119,14 @@ save_state() {
   chmod 644 "$STATE" 2>/dev/null
 }
 
-# ---- detect monitored processes ----
-# Match by process name only (never -f: URL arguments in browsers would false-match).
-# Exclude PlayCap's own components so a broad user pattern can't kill the GUI.
-collect_pids() {
-  local pat pid name result=""
-  local IFS_BAK="$IFS"
-  IFS=','
-  for pat in $targets; do
-    IFS="$IFS_BAK"
-    [ -n "$pat" ] || continue
-    for pid in $(pgrep -U "$uid" -i "$pat" 2>/dev/null); do
-      name=$(basename "$(ps -o comm= -p "$pid" 2>/dev/null)" 2>/dev/null)
-      [ -n "$name" ] || continue
-      case "$name" in
-        PlayCap*|playcap*) continue ;;
-      esac
-      result="$result $pid"
-    done
-    IFS=','
-  done
-  IFS="$IFS_BAK"
-  echo "$result" | tr ' ' '\n' | grep -v '^$' | sort -u
-}
-
-pids=$(collect_pids)
 if [ -z "$pids" ]; then
-  rule=not-running
   save_state
   exit 0
 fi
 
-# ---- activity check: count (and enforce) only during actual play ----
-# Roblox keeps a resident "RobloxPlayer -launchToTray" process after the window
-# is closed. An idle tray process must not consume the daily budget, so a tick
-# only counts when the matched processes show real CPU activity. Gameplay runs
-# at tens of percent CPU; the idle tray sits at ~0%.
-pidlist=$(echo "$pids" | tr '\n' ',' | sed 's/,$//')
-matched=$(ps -o pid=,comm= -p "$pidlist" 2>/dev/null | awk '
-  {pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "");
-   printf "%s%s:%s", sep, $0, pid; sep=","}')
-active=$(ps -o %cpu= -p "$pidlist" 2>/dev/null \
-  | awk -v t="$cpu_threshold" '{s+=$1} END {print (s>=t ? 1 : 0)}')
-if [ "$active" != "1" ]; then
-  rule=idle-skip
-  save_state
-  exit 0
-fi
-
-used=$(( used + TICK ))
-charged_sec=$TICK
-rule=cpu
-
-# ---- language resolution (auto = target user's macOS locale) ----
-if [ "$lang" = "auto" ]; then
-  if [ "$(id -u)" = "$uid" ]; then
-    loc=$(defaults read -g AppleLocale 2>/dev/null || echo "en")
-  else
-    loc=$(launchctl asuser "$uid" sudo -u "$target_user" defaults read -g AppleLocale 2>/dev/null || echo "en")
-  fi
-  case "$loc" in ja*) lang="ja" ;; *) lang="en" ;; esac
+if [ "$active" = 1 ]; then
+  used=$(( used + TICK ))
+  charged_sec=$TICK
 fi
 
 msg() { # $1 = message key
@@ -237,12 +150,21 @@ msg() { # $1 = message key
 }
 
 notify() { # $1 = message key
-  local text
+  local text loc
+  if [ "$lang" = "auto" ]; then
+    if [ "$(id -u)" = "$uid" ]; then
+      loc=$(probe_timeout defaults read -g AppleLocale 2>/dev/null) || loc=en
+    else
+      loc=$(probe_timeout launchctl asuser "$uid" sudo -n -u "$target_user" \
+        defaults read -g AppleLocale 2>/dev/null) || loc=en
+    fi
+    case "$loc" in ja*) lang=ja ;; *) lang=en ;; esac
+  fi
   text=$(msg "$1")
   if [ "$(id -u)" = "$uid" ]; then
-    /usr/bin/osascript -e "display notification \"$text\" with title \"PlayCap\" sound name \"Glass\"" >/dev/null 2>&1 || true
+    probe_timeout /usr/bin/osascript -e "display notification \"$text\" with title \"PlayCap\" sound name \"Glass\"" >/dev/null 2>&1 || true
   else
-    launchctl asuser "$uid" sudo -u "$target_user" \
+    probe_timeout launchctl asuser "$uid" sudo -n -u "$target_user" \
       /usr/bin/osascript -e "display notification \"$text\" with title \"PlayCap\" sound name \"Glass\"" >/dev/null 2>&1 || true
   fi
 }
@@ -261,9 +183,9 @@ end_min=$(hm_to_min "$allowed_end")
 if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
   ended=curfew
   write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
-  notify curfew
   kill_targets
   save_state
+  notify curfew
   exit 0
 fi
 
@@ -275,24 +197,28 @@ else
   limit_sec=$(( weekday_limit_min * 60 + bonus ))
 fi
 
-# remaining = min(remaining by limit, remaining until curfew end)
 remain=$(( limit_sec - used ))
-remain_curfew=$(( (end_min - now_min) * 60 ))
-[ "$remain_curfew" -lt "$remain" ] && remain=$remain_curfew
-
+notice=""
 if [ "$remain" -le 0 ]; then
   ended=daily-limit
-  notify timeup
   kill_targets
-elif [ "$remain" -le 60 ]; then
-  if [ "$warned" -lt 3 ]; then notify min1; warned=3; fi
-elif [ "$remain" -le 300 ]; then
-  if [ "$warned" -lt 2 ]; then notify min5; warned=2; fi
-elif [ "$remain" -le 600 ]; then
-  if [ "$warned" -lt 1 ]; then notify min10; warned=1; fi
+  notice=timeup
 else
-  warned=0   # remaining went back up (e.g. bonus added) -> reset warning stage
+  remain_curfew=$(( (end_min - now_min) * 60 ))
+  if [ "$active" = 0 ] || [ "$remain_curfew" -lt "$remain" ]; then
+    remain=$remain_curfew
+  fi
+  if [ "$remain" -le 60 ]; then
+    if [ "$warned" -lt 3 ]; then notice=min1; warned=3; fi
+  elif [ "$remain" -le 300 ]; then
+    if [ "$warned" -lt 2 ]; then notice=min5; warned=2; fi
+  elif [ "$remain" -le 600 ]; then
+    if [ "$warned" -lt 1 ]; then notice=min10; warned=1; fi
+  elif [ "$active" = 1 ]; then
+    warned=0   # remaining went back up (e.g. bonus added) -> reset warning stage
+  fi
 fi
 
 save_state
+[ -z "$notice" ] || notify "$notice"
 exit 0

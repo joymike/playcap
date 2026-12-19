@@ -7,6 +7,17 @@ APP_DIR="${PLAYCAP_DIR:-/Library/Application Support/PlayCap}"
 CONFIG="$APP_DIR/config"
 STATE="$APP_DIR/state"
 
+ctl_path="$0"
+if [ -L "$ctl_path" ]; then
+  link=$(readlink "$ctl_path")
+  case "$link" in
+    /*) ctl_path="$link" ;;
+    *) ctl_path="$(dirname "$ctl_path")/$link" ;;
+  esac
+fi
+# shellcheck source=scripts/activity.sh
+. "$(dirname "$ctl_path")/activity.sh"
+
 usage() {
   cat <<'USAGE'
 Usage: playcap <command>
@@ -18,6 +29,7 @@ Usage: playcap <command>
   set-weekday <min>      Set weekday daily limit (minutes)
   set-weekend <min>      Set weekend daily limit (minutes)
   set-curfew <HH:MM> <HH:MM>   Set allowed time window (start end)
+  set-input-idle <sec>   Set the recent-input window (minimum 30, default 120 seconds)
   set-targets <patterns> Comma-separated process name patterns (e.g. roblox,minecraft)
   set-lang <auto|ja|en>  Notification language
   add-bonus <min>        Extend today's limit (auto-resets tomorrow)
@@ -92,42 +104,27 @@ case "$cmd" in
     targets=$(get targets "$CONFIG");           targets=${targets:-roblox}
     lang=$(get lang "$CONFIG");                 lang=${lang:-auto}
     cpu_th=$(get cpu_threshold "$CONFIG");      cpu_th=${cpu_th:-5}
+    idle_limit=$(parse_idle_limit "$(get input_idle_sec "$CONFIG")") || idle_limit=120
     read_today_state
     dow=$(date +%u)
     if [ "$dow" -ge 6 ]; then limit_min=$weekend; else limit_min=$weekday; fi
     limit_sec=$(( limit_min * 60 + bonus ))
     remain_sec=$(( limit_sec - used ))
     [ "$remain_sec" -lt 0 ] && remain_sec=0
-    # "running" means actively played (CPU activity), matching monitor.sh:
-    # Roblox's idle tray-resident process must not show as playing.
     running=0
     if [ -n "$t_user" ]; then
       t_uid=$(id -u "$t_user" 2>/dev/null || echo "")
       if [ -n "$t_uid" ]; then
-        pidlist=""
-        IFS_BAK="$IFS"; IFS=','
-        for pat in $targets; do
-          IFS="$IFS_BAK"
-          [ -n "$pat" ] || continue
-          for pid in $(pgrep -U "$t_uid" -i "$pat" 2>/dev/null); do
-            name=$(basename "$(ps -o comm= -p "$pid" 2>/dev/null)" 2>/dev/null)
-            case "$name" in PlayCap*|playcap*) continue ;; esac
-            pidlist="$pidlist,$pid"
-          done
-          IFS=','
-        done
-        IFS="$IFS_BAK"
-        pidlist=${pidlist#,}
-        if [ -n "$pidlist" ]; then
-          running=$(ps -o %cpu= -p "$pidlist" 2>/dev/null \
-            | awk -v t="$cpu_th" '{s+=$1} END {print (s>=t ? 1 : 0)}')
+        pids=$(collect_pids "$t_uid" "$targets")
+        if [ -n "$pids" ] && sample_activity "$t_uid" "${pids//$'\n'/,}" "$idle_limit" "$cpu_th"; then
+          running=1
         fi
       fi
     fi
     if [ "${2:-}" = "--raw" ]; then
-      printf 'enabled=%s\nweekday_limit_min=%s\nweekend_limit_min=%s\nallowed_start=%s\nallowed_end=%s\ntarget_user=%s\ntargets=%s\nlang=%s\ndate=%s\nused_sec=%s\nbonus_sec=%s\nlimit_today_min=%s\nremain_sec=%s\nrunning=%s\n' \
+      printf 'enabled=%s\nweekday_limit_min=%s\nweekend_limit_min=%s\nallowed_start=%s\nallowed_end=%s\ntarget_user=%s\ntargets=%s\nlang=%s\ninput_idle_sec=%s\ndate=%s\nused_sec=%s\nbonus_sec=%s\nlimit_today_min=%s\nremain_sec=%s\nrunning=%s\n' \
         "$enabled" "$weekday" "$weekend" "$a_start" "$a_end" "$t_user" "$targets" "$lang" \
-        "$today" "$used" "$bonus" "$(( limit_sec / 60 ))" "$remain_sec" "$running"
+        "$idle_limit" "$today" "$used" "$bonus" "$(( limit_sec / 60 ))" "$remain_sec" "$running"
     else
       if [ "$enabled" = "1" ]; then state_txt="ON"; else state_txt="OFF"; fi
       if [ "$running" = "1" ]; then run_txt="running"; else run_txt="not running"; fi
@@ -137,6 +134,7 @@ case "$cmd" in
       echo "Today           : $(( used / 60 ))min used / $(( limit_sec / 60 ))min limit ($(( remain_sec / 60 ))min left)"
       echo "Limits config   : weekday ${weekday}min / weekend ${weekend}min"
       echo "Allowed hours   : ${a_start}-${a_end}"
+      echo "Input idle      : ${idle_limit}s"
       echo "Language        : $lang"
       [ "$bonus" -gt 0 ] && echo "Today's bonus   : +$(( bonus / 60 ))min"
     fi
@@ -156,6 +154,14 @@ case "$cmd" in
     set_key "$CONFIG" allowed_start "$2"
     set_key "$CONFIG" allowed_end "$3"
     echo "Allowed hours set to $2-$3" ;;
+  set-input-idle)
+    need_write
+    idle_limit=$(parse_idle_limit "${2:-}") || {
+      echo "Error: input idle must be 30–999999999 seconds" >&2
+      exit 1
+    }
+    set_key "$CONFIG" input_idle_sec "$idle_limit"
+    echo "Input idle set to $idle_limit seconds" ;;
   set-targets)
     need_write; check_targets "${2:-}"
     set_key "$CONFIG" targets "$2"; echo "Monitored apps set to: $2" ;;
