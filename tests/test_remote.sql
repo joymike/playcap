@@ -57,6 +57,7 @@ $$;
 
 select public.device_report_update_status(repeat('a',64), 5, null);
 select public.device_report_update_status(repeat('a',64), 5, 1800000000);
+select public.device_report_update_status(repeat('a',64), 6, null);
 select public.device_push_ticks(repeat('a',64), '[
   {"source_id":"1-1-0","sampled_at":"2026-04-02T11:01:00-07:00","local_day":"2026-04-02",
    "utc_offset_min":-420,"front_app":"Roblox","idle_sec":9,"charged_sec":30,
@@ -91,8 +92,8 @@ begin
   if (select count(*) from public.device_ticks) <> 2
     or (select used_sec from public.daily_summaries) is distinct from 60
     then raise exception 'tick deduplication or daily summary failed'; end if;
-  if not exists (select from public.devices where installed_version = 5 and last_update_check = to_timestamp(1800000000))
-    then raise exception 'owner cannot see the reported version and check time'; end if;
+  if not exists (select from public.devices where installed_version = 6 and last_update_check = to_timestamp(1800000000))
+    then raise exception 'reporting a new version without a stamp did not preserve check history'; end if;
   begin
     perform secret_hash from public.devices;
     raise exception 'parent can read secret hash';

@@ -11,9 +11,10 @@ create or replace function public.device_report_update_status(
 ) returns void
 language sql security definer set search_path = '' as $$
   update public.devices d
-  set installed_version = $2, last_update_check = to_timestamp($3)
+  set installed_version = $2, last_update_check = coalesce(to_timestamp($3), d.last_update_check)
   where d.id = public.playcap_device($1)
-    and (d.installed_version, d.last_update_check) is distinct from ($2, to_timestamp($3));
+    and (d.installed_version is distinct from $2
+      or ($3 is not null and d.last_update_check is distinct from to_timestamp($3)));
 $$;
 revoke all on function public.device_report_update_status(text,bigint,bigint) from public, anon, authenticated;
 grant execute on function public.device_report_update_status(text,bigint,bigint) to anon;
