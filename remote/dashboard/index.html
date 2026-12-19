@@ -299,7 +299,7 @@
           if (version !== appSummaryGeneration) return;
           add(rows);
           before = rows.at(-1);
-        } while (rows.length === batchSize);
+        } while (rows.length);
       }
       appSummaryReport = report;
       renderAppSummary(apps);
