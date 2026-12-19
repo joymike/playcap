@@ -22,6 +22,10 @@ struct T {
     static var notRunning: String { isJa ? "ゲーム停止中" : "No game running" }
     static var limitsOn: String { isJa ? "制限 ON" : "Limits ON" }
     static var limitsOff: String { isJa ? "制限 OFF" : "Limits OFF" }
+    static var dailyCapOff: String { isJa ? "今日の上限 OFF" : "Daily cap off today" }
+    static func uncappedUsage(_ used: String) -> String {
+        isJa ? "使用 \(used)（利用時間帯の制限は有効）" : "\(used) used (curfew still applies)"
+    }
     static func usage(_ used: String, _ limit: Int, _ remain: String) -> String {
         isJa ? "使用 \(used) / 上限 \(limit)分（残り \(remain)）"
              : "\(used) used / \(limit) min limit (\(remain) left)"
@@ -77,6 +81,7 @@ struct RawStatus {
     var bonusSec = 0
     var limitTodayMin = 0
     var remainSec = 0
+    var dailyLimitOff = false
     var running = false
 }
 
@@ -113,6 +118,7 @@ func fetchStatus() -> RawStatus? {
         case "bonus_sec":         s.bonusSec = Int(v) ?? 0
         case "limit_today_min":   s.limitTodayMin = Int(v) ?? 0
         case "remain_sec":        s.remainSec = Int(v) ?? 0
+        case "daily_limit_off":   s.dailyLimitOff = (v == "1")
         case "running":           s.running = (v == "1")
         default: break
         }
@@ -248,14 +254,18 @@ struct ContentView: View {
                         .frame(width: 9, height: 9)
                     Text(s.running ? T.running : T.notRunning)
                     Spacer()
-                    Text(s.enabled ? T.limitsOn : T.limitsOff)
+                    Text(s.enabled ? (s.dailyLimitOff ? T.dailyCapOff : T.limitsOn) : T.limitsOff)
                         .font(.caption).bold()
-                        .foregroundColor(s.enabled ? .green : .orange)
+                        .foregroundColor(s.enabled && !s.dailyLimitOff ? .green : .orange)
                 }
-                ProgressView(value: Double(min(s.usedSec, s.limitTodayMin * 60)),
-                             total: Double(max(s.limitTodayMin * 60, 1)))
-                Text(T.usage(fmtMin(s.usedSec), s.limitTodayMin, fmtMin(s.remainSec)))
-                    .font(.callout)
+                if s.enabled && s.dailyLimitOff {
+                    Text(T.uncappedUsage(fmtMin(s.usedSec))).font(.callout)
+                } else {
+                    ProgressView(value: Double(min(s.usedSec, s.limitTodayMin * 60)),
+                                 total: Double(max(s.limitTodayMin * 60, 1)))
+                    Text(T.usage(fmtMin(s.usedSec), s.limitTodayMin, fmtMin(s.remainSec)))
+                        .font(.callout)
+                }
                 if s.bonusSec > 0 {
                     Text(T.bonus(fmtMin(s.bonusSec)))
                         .font(.caption).foregroundColor(.secondary)
