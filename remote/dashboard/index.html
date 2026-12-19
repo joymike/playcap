@@ -18,6 +18,7 @@
   .card{padding:16px;margin-top:14px;border:1px solid var(--line);border-radius:18px;background:var(--white)}
   .hero{background:linear-gradient(145deg,#25184c,#4a3181);color:white;border:none;padding:19px}
   .hero .sub{color:#e3d8ff}
+  #device-name{overflow-wrap:anywhere}
   .eyebrow{text-transform:uppercase;letter-spacing:.12em;font-weight:750;font-size:10px}
   .metrics{margin:14px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .metrics div{min-width:0}
@@ -85,6 +86,7 @@
         <div><p class="eyebrow">Mac’s local time</p><h1 id="today">Today’s play</h1></div>
         <span id="status" class="pill">Waiting for Mac</span>
       </div>
+      <p id="device-name" class="sub" hidden></p>
       <div class="metrics">
         <div><strong id="used">—</strong><span>Used</span></div>
         <div><strong id="limit">—</strong><span>Daily cap</span></div>
@@ -195,6 +197,9 @@
     const stale = current && !demo && Date.now() - Date.parse(current.sampled_at) > 120000;
     const uncapped = current && (current.status === 'disabled' || current.limit_off);
     byId('today').textContent = current && !canSend() ? 'Last reported day' : 'Today’s play';
+    const name = byId('device-name');
+    name.textContent = byId('device').selectedOptions[0]?.textContent ?? '';
+    name.hidden = !name.textContent;
     byId('status').textContent = current ? statusNames[current.status] : 'Waiting for Mac';
     byId('used').textContent = current ? duration(current.used_sec) : '—';
     byId('limit').textContent = current ? (uncapped ? 'Off' : duration(current.limit_sec)) : '—';
@@ -317,6 +322,7 @@
     select.replaceChildren(...devices.map(dev => new Option(dev.name,dev.id)));
     byId('device-row').hidden = devices.length < 2;
     deviceId = select.value;
+    renderSummary();
     if (!deviceId) setError('No Mac is registered to this parent account.');
     await refresh(true);
   }
