@@ -549,6 +549,17 @@ check "re-pairing uploads only samples collected for the new pairing" \
     exit 1 unless $. == 1 && $body->{device_secret} eq sprintf("%064d",1)
       && @{$body->{rows}} == 1 && $body->{rows}[0]{front_app} eq "New pairing";
   ' "$MOCK_CURL/pushes" && [ -s "$MOCK_CURL/pushes" ]; echo $?)"
+
+last_tick=$(tail -n 1 "$PLAYCAP_DIR/play.log")
+printf '%s\n' "$last_tick" "$last_tick" | sed \
+  -e '1s/matched=RobloxPlayer:[0-9]*/&\\,OtherGame:456/' \
+  -e '2s/matched=RobloxPlayer:[0-9]*/&,OtherGame:456/' >> "$PLAYCAP_DIR/play.log"
+: > "$MOCK_CURL/pushes"
+sync_remote
+check "queued Roblox ticks upload with escaped and bare process separators" \
+  "$([ -s "$MOCK_CURL/pushes" ] && /usr/bin/perl -MJSON::PP -ne '
+    die unless $. == 1 && @{decode_json($_)->{rows}} == 2;
+  ' "$MOCK_CURL/pushes"; echo $?)"
 stop_all
 
 echo "=== Test 21: unattended installer updates ==="
