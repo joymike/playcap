@@ -55,7 +55,7 @@ write_play_log() (
 )
 
 log_tick() {
-  [ "$console_user_active" = 1 ] || return 0
+  [ "$console_user_active" = 1 ] || [ "${reset_this_tick:-0}" = 1 ] || return 0
   local fields tick_rule="$rule"
   if [ "${reset_this_tick:-0}" = 1 ]; then tick_rule=reset-today; fi
   printf -v fields 'event=tick matched=%q front_app=%q last_input=%s charged_sec=%s rule=%s ended=%s' \

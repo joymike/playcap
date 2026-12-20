@@ -70,9 +70,10 @@ sample_session() {
 
     function run(argv) {
       const session = ObjC.deepUnwrap(ObjC.castRefToObject($.CGSessionCopyCurrentDictionary()));
-      if (!session || session.kCGSSessionUserIDKey !== Number(argv[0]) ||
+      if (!session) return "";
+      if (session.kCGSSessionUserIDKey !== Number(argv[0]) ||
           session.kCGSSessionOnConsoleKey !== true || session.kCGSessionLoginDoneKey !== true) {
-        return "";
+        return "off-console";
       }
 
       const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -81,6 +82,9 @@ sample_session() {
       const bundle = ObjC.unwrap(app.bundleIdentifier) || "";
       const locked = session.CGSSessionScreenIsLocked === true ? "yes" :
         session.CGSSessionScreenIsLocked === false ? "no" : "unknown";
+      if (bundle === "com.apple.loginwindow" || /^loginwindow$/i.test(name)) {
+        return [pid, locked, "unknown", "unknown", "loginwindow"].join("|");
+      }
       const saverPattern = /^(ScreenSaverEngine|legacyScreenSaver|WallpaperScreenSaver)$/i;
       let saver = "unknown";
       let visible = "unknown";
@@ -107,40 +111,50 @@ sample_session() {
 sample_activity() {
   local target_uid="$1" pidlist="$2" idle_limit="$3" cpu_threshold="$4"
   local console_uid snapshot front_pid session_locked visible saver lock_state
-  idle_sec=$(ioreg -r -k HIDIdleTime -d 1 2>/dev/null | awk '
-    /"HIDIdleTime" = [0-9]+/ {
-      sec = $NF / 1000000000; printf "%.0f\n", int(sec) + (sec > int(sec)); exit
-    }')
-  console_uid=$(stat -f %u /dev/console 2>/dev/null) || console_uid=""
   console_user_active=0
-  snapshot=""
-  if [ "$console_uid" = "$target_uid" ] && [ "$console_uid" != 0 ]; then
-    console_user_active=1
-    snapshot=$(sample_session "$target_uid" 2>/dev/null) || snapshot=""
-  fi
-  IFS='|' read -r front_pid session_locked visible saver front_app <<< "$snapshot"
-
-  if [ -z "$pidlist" ]; then
-    rule=not-running
-    return 1
-  elif [ -n "$console_uid" ] && [ "$console_uid" != "$target_uid" ]; then
+  idle_sec=""
+  console_uid=$(stat -f %u /dev/console 2>/dev/null) || console_uid=""
+  if [ "$console_uid" != "$target_uid" ] || [ "$console_uid" = 0 ]; then
     rule=not-console-user
     return 1
   fi
 
   lock_state=$(ioreg -n Root -d 1 2>/dev/null \
     | awk '/"IOConsoleLocked" = (Yes|No)$/ {print $NF; exit}')
-  if [ "$lock_state" = Yes ] || [ "$session_locked" = yes ]; then
+  if [ "$lock_state" = Yes ]; then
     rule=screen-locked
-  elif [ "$saver" = yes ] || pgrep -U "$target_uid" -ix ScreenSaverEngine >/dev/null 2>&1; then
+    return 1
+  fi
+
+  snapshot=$(sample_session "$target_uid" 2>/dev/null) || snapshot=""
+  if [ "$snapshot" = off-console ]; then
+    rule=not-console-user
+    return 1
+  fi
+  IFS='|' read -r front_pid session_locked visible saver front_app <<< "$snapshot"
+  if [ "$session_locked" = yes ] || [ "$front_app" = loginwindow ]; then
+    rule=screen-locked
+    return 1
+  fi
+  if [ "$saver" = yes ] || pgrep -U "$target_uid" -ix ScreenSaverEngine >/dev/null 2>&1; then
     rule=screensaver
+    return 1
+  fi
+
+  console_user_active=1
+  idle_sec=$(ioreg -r -k HIDIdleTime -d 1 2>/dev/null | awk '
+    /"HIDIdleTime" = [0-9]+/ {
+      sec = $NF / 1000000000; printf "%.0f\n", int(sec) + (sec > int(sec)); exit
+    }')
+  if [ -z "$pidlist" ]; then
+    rule=not-running
   elif [[ "$front_pid" =~ ^[1-9][0-9]*$ && ",$pidlist," != *",$front_pid,"* ]]; then
     rule=not-frontmost
   elif [ "$visible" = no ]; then
     rule=no-visible-window
   elif [ -n "$idle_sec" ] && [ "$idle_sec" -gt "$idle_limit" ]; then
     rule=input-idle
-  elif [ "$console_user_active" = 1 ] && [[ "$front_pid" =~ ^[1-9][0-9]*$ ]] &&
+  elif [[ "$front_pid" =~ ^[1-9][0-9]*$ ]] &&
     [ "$visible" = yes ] && { [ "$lock_state" = No ] || [ "$session_locked" = no ]; } &&
     [ "$saver" = no ] && [ -n "$idle_sec" ]; then
     rule=recent-input

@@ -209,7 +209,8 @@
     ['12:41:30','Roblox',158,0,'input-idle','none',3570],
     ['12:41:00','Roblox',128,0,'input-idle','none',3570],
     ['12:40:30','Roblox',98,30,'recent-input','none',3570],
-    ['12:40:00','Finder',68,0,'not-running','none',3540]
+    ['12:40:00','Finder',68,0,'not-running','none',3540],
+    ['12:39:30','loginwindow',null,0,'screen-locked','none',3540]
   ].map(([time,front_app,idle_sec,charged_sec,rule,ended,used_sec]) =>
     ({sampled_at:demoDay+'T'+time+'-07:00',utc_offset_min:-420,front_app,idle_sec,charged_sec,rule,ended,used_sec}));
   const demoCommands = [{action:'bonus_minutes',minutes:15,local_day:demoDay,result:'applied',
@@ -370,7 +371,9 @@
     }
     const add = rows => {
       for (const {front_app:app} of rows) {
-        if (app && app !== 'unknown') apps.set(app,(apps.get(app) || 0) + 1);
+        if (app && app !== 'unknown' && app.toLowerCase() !== 'loginwindow') {
+          apps.set(app,(apps.get(app) || 0) + 1);
+        }
       }
     };
     try {
