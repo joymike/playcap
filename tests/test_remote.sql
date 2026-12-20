@@ -16,6 +16,8 @@ grant usage on schema auth to authenticated;
 \ir ../remote/migrations/002_device_update_status.sql
 \ir ../remote/migrations/003_device_settings.sql
 \ir ../remote/migrations/003_device_settings.sql
+\ir ../remote/migrations/004_default_limits.sql
+\ir ../remote/migrations/004_default_limits.sql
 begin;
 insert into auth.users values
   ('00000000-0000-0000-0000-000000000001'),
@@ -36,6 +38,14 @@ begin
   begin
     perform settings from public.devices;
     raise exception 'anon can read settings';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.parent_set_default_limits('00000000-0000-0000-0000-000000000101', 0, 105);
+    raise exception 'anon can set default limits';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.device_fetch_default_limits(repeat('c',64));
+    raise exception 'wrong device secret can fetch default limits';
   exception when insufficient_privilege then null; end;
   begin
     perform * from public.device_ticks;
@@ -92,6 +102,10 @@ begin
   if exists (select from public.devices where settings is not null)
     then raise exception 'settings leaked to another parent or updated another device'; end if;
   begin
+    perform public.parent_set_default_limits('00000000-0000-0000-0000-000000000101', 0, 105);
+    raise exception 'cross-parent default limits allowed';
+  exception when insufficient_privilege then null; end;
+  begin
     insert into public.commands (device_id,local_day,action,minutes)
       values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30);
     raise exception 'cross-parent command allowed';
@@ -112,6 +126,10 @@ begin
         "allowed_end":"20:30","targets":"roblox,Chess","target_user":"player","input_idle_sec":75}'::jsonb)
     then raise exception 'owner cannot read reported settings'; end if;
   begin
+    perform public.parent_set_default_limits('00000000-0000-0000-0000-000000000101', 0, 1441);
+    raise exception 'invalid default limits accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
     perform secret_hash from public.devices;
     raise exception 'parent can read secret hash';
   exception when insufficient_privilege then null; end;
@@ -122,6 +140,37 @@ begin
   exception when check_violation then null; end;
 end;
 $$;
+
+select public.parent_set_default_limits('00000000-0000-0000-0000-000000000101', 5, 100)->>'id' as old_limits_id \gset
+select public.parent_set_default_limits('00000000-0000-0000-0000-000000000101', 0, 105)->>'id' as new_limits_id \gset
+set local role anon;
+select public.device_ack_default_limits(repeat('a',64), :'old_limits_id');
+select public.device_ack_default_limits(repeat('b',64), :'new_limits_id');
+do $$
+begin
+  if public.device_fetch_default_limits(repeat('a',64)) - 'id'
+      is distinct from '{"weekday_limit_min":0,"weekend_limit_min":105}'::jsonb
+    or public.device_fetch_default_limits(repeat('b',64)) is not null
+    then raise exception 'default limits lost, misrouted or ignored'; end if;
+end;
+$$;
+set local role authenticated;
+do $$
+begin
+  if (select pending_default_limits from public.devices) - 'id'
+      is distinct from '{"weekday_limit_min":0,"weekend_limit_min":105}'::jsonb
+    then raise exception 'parent cannot see pending defaults'; end if;
+end;
+$$;
+set local role anon;
+select public.device_ack_default_limits(repeat('a',64), :'new_limits_id');
+do $$
+begin
+  if public.device_fetch_default_limits(repeat('a',64)) is not null
+    then raise exception 'acknowledged defaults are still pending'; end if;
+end;
+$$;
+set local role authenticated;
 
 insert into public.commands (device_id,local_day,action,minutes)
   values ('00000000-0000-0000-0000-000000000101','2026-04-02','bonus_minutes',30) returning id \gset

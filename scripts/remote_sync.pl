@@ -14,29 +14,39 @@ my $dir = $ENV{PLAYCAP_DIR} // '/Library/Application Support/PlayCap';
 exit 0 if $> != 0 && !defined $ENV{PLAYCAP_DIR};
 umask 0077;
 
-sub read_keys {
+sub open_keys {
     my ($path, $mode) = @_;
     open my $fh, '<', $path or return ();
     my @info = stat $fh;
     return () unless @info && S_ISREG($info[2]) &&
         ($info[2] & 07777) == ($mode // 0600) && $info[4] == $>;
+    return $fh;
+}
+
+sub read_keys {
+    my $fh = open_keys(@_) or return ();
     my %keys;
-    while (<$fh>) {
-        chomp;
-        my ($key, $value) = split /=/, $_, 2;
+    while (my $line = <$fh>) {
+        chomp $line;
+        my ($key, $value) = split /=/, $line, 2;
         $keys{$key} = $value if defined $value;
     }
     return %keys;
 }
 
-sub write_keys {
-    my ($file, $mode, %keys) = @_;
+sub write_lines {
+    my ($file, $mode, @lines) = @_;
     my ($fh, $path) = tempfile('.remote-XXXXXXXX', DIR => $dir);
-    my $ok = print {$fh} map { "$_=$keys{$_}\n" } sort keys %keys;
+    my $ok = print {$fh} @lines;
     $ok = close($fh) && $ok;
     return 1 if $ok && chmod($mode, $path) && rename $path, "$dir/$file";
     unlink $path;
     return;
+}
+
+sub write_keys {
+    my ($file, $mode, %keys) = @_;
+    return write_lines($file, $mode, map { "$_=$keys{$_}\n" } sort keys %keys);
 }
 
 my %config = read_keys("$dir/remote.conf");
@@ -127,7 +137,41 @@ sub sync_update_status {
         last_update_check_epoch => $stamp);
 }
 
+sub apply_default_limits {
+    my $response = rpc('device_fetch_default_limits');
+    return unless defined $response;
+    my $request = eval { decode_json($response) };
+    return unless ref($request) eq 'HASH';
+    my $id = $request->{id} // '';
+    return unless $id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/;
+    my @keys = qw(weekday_limit_min weekend_limit_min);
+    for my $key (@keys) {
+        my $value = $request->{$key} // '';
+        return unless $value =~ /\A[0-9]{1,4}\z/ && $value <= 1440;
+    }
+    my $fh = open_keys("$dir/config", 0644) or return;
+    my @lines = <$fh>;
+    close $fh;
+    my @updated = @lines;
+    for my $key (@keys) {
+        my $replacement = "$key=$request->{$key}\n";
+        my $found;
+        for my $line (@updated) {
+            next unless index($line, "$key=") == 0;
+            $line = $replacement;
+            $found = 1;
+        }
+        unless ($found) {
+            $updated[-1] .= "\n" if @updated && $updated[-1] !~ /\n\z/;
+            push @updated, $replacement;
+        }
+    }
+    return unless join('', @updated) eq join('', @lines) || write_lines('config', 0644, @updated);
+    return $id;
+}
+
 sub sync_settings {
+    my $request_id = apply_default_limits();
     my %local = read_keys("$dir/config", 0644);
     return unless %local;
     my %settings = (
@@ -146,7 +190,10 @@ sub sync_settings {
     }
     my $idle = $local{input_idle_sec} // '';
     $settings{input_idle_sec} = $idle =~ /\A[0-9]{1,9}\z/ && $idle >= 30 ? 0 + $idle : 120;
-    rpc('device_report_settings', %settings);
+    my $reported = rpc('device_report_settings', %settings);
+    if (defined $request_id && defined $reported) {
+        rpc('device_ack_default_limits', request_id => $request_id);
+    }
 }
 
 sub front_app {

@@ -454,6 +454,8 @@ printf '%s\n' '#!/bin/bash' 'body=$(cat)' 'case "${!#}" in' \
   '*/device_fetch_commands) cat "$MOCK_CURL/commands" ;;' \
   '*/device_push_ticks) [ ! -f "$MOCK_CURL/offline" ] || exit 7; printf "%s\n" "$body" >> "$MOCK_CURL/pushes" ;;' \
   '*/device_ack_command) printf "%s\n" "$body" >> "$MOCK_CURL/acks"; [ ! -f "$MOCK_CURL/noack" ] ;;' \
+  '*/device_fetch_default_limits) [ ! -f "$MOCK_CURL/default-limits" ] || cat "$MOCK_CURL/default-limits" ;;' \
+  '*/device_ack_default_limits) printf "%s\n" "$body" >> "$MOCK_CURL/limits-acks" ;;' \
   '*/device_report_settings) printf "%s\n" "$body" >> "$MOCK_CURL/settings" ;;' \
   '*/device_report_update_status) printf "%s\n" "$body" >> "$MOCK_CURL/update-status" ;;' \
   '*) exit 1 ;; esac' > "$WORK/bin/curl"
@@ -667,6 +669,29 @@ check "settings report without activity and include only allowlisted fields" \
       $r->{targets} eq "roblox,Chess" && $r->{target_user} eq "player" && $r->{input_idle_sec} == 75;
     END { die unless $. == 1 }
   ' "$MOCK_CURL/settings"; echo $?)"
+
+echo "=== Remote default limits ==="
+printf '%s\n' '{"id":"00000000-0000-0000-0000-000000000101","weekday_limit_min":0,"weekend_limit_min":1441}' \
+  > "$MOCK_CURL/default-limits"
+sync_remote
+check "invalid remote limits do not change the config or acknowledge the request" \
+  "$(grep -qx 'weekday_limit_min=45' "$PLAYCAP_DIR/config" &&
+     grep -qx 'weekend_limit_min=90' "$PLAYCAP_DIR/config" &&
+     [ ! -e "$MOCK_CURL/limits-acks" ]; echo $?)"
+printf '%s\n' '{"id":"00000000-0000-0000-0000-000000000102","weekday_limit_min":0,"weekend_limit_min":105}' \
+  > "$MOCK_CURL/default-limits"
+sync_remote
+check "saved defaults update the Mac config and leave other settings untouched" \
+  "$(grep -qx 'weekday_limit_min=0' "$PLAYCAP_DIR/config" &&
+     grep -qx 'weekend_limit_min=105' "$PLAYCAP_DIR/config" &&
+     grep -qx 'ignored_config=not-uploaded' "$PLAYCAP_DIR/config" &&
+     grep -qx 'allowed_start=08:00' "$PLAYCAP_DIR/config"; echo $?)"
+check "updated defaults are reported and the exact request is acknowledged" \
+  "$(tail -n 1 "$MOCK_CURL/settings" | /usr/bin/perl -MJSON::PP -ne '
+    my $r = decode_json($_);
+    die unless $r->{weekday_limit_min} == 0 && $r->{weekend_limit_min} == 105;
+  ' && grep -q '"request_id":"00000000-0000-0000-0000-000000000102"' "$MOCK_CURL/limits-acks"; echo $?)"
+rm "$MOCK_CURL/default-limits"
 
 write_config
 rm -f "$PLAYCAP_DIR/state" "$PLAYCAP_DIR/remote.policy"

@@ -2,7 +2,7 @@
 
 PlayCap still enforces limits locally when the Mac is offline. This optional
 setup sends diagnostic samples to your own Supabase project. After setup you can
-view them or change today's daily cap from a phone or another computer.
+view them or manage daily limits from a phone or another computer.
 
 ## Upgrading an existing Mac
 
@@ -95,12 +95,15 @@ using this dashboard control. The device card also shows the installed PlayCap
 version and last successful update check, when reported by the Mac. Existing
 deployments need the [update status migration](migrations/002_device_update_status.sql)
 before publishing this dashboard. **Settings on this Mac** shows the last
-reported local limits, allowed hours, monitored account and apps, and input-idle
-threshold. It does not change settings on the Mac. Apply the
-[device settings migration](migrations/003_device_settings.sql) before
-publishing the dashboard that includes this section.
+reported allowed hours, monitored account and apps, and input-idle threshold.
+Use **Default daily limits** to set weekday and weekend minutes. The change
+takes effect at the next Mac check-in and stays in effect until edited again.
+Unlike today's controls, it does not expire while the Mac is offline. Apply
+the [device settings migration](migrations/003_device_settings.sql) and
+[default limits migration](migrations/004_default_limits.sql) to existing
+projects before publishing this dashboard, and update PlayCap on the Mac.
 
-Run `sudo playcap remote off` to stop syncing. Previously applied changes
-still expire at midnight. To revoke this Mac's access and delete its uploaded
+Run `sudo playcap remote off` to stop syncing. Saved defaults remain on the
+Mac; changes to today's cap still expire at midnight. To revoke this Mac's access and delete its uploaded
 data and commands, delete its row in `public.devices` in the Supabase Table
 Editor. Neither stopping sync nor uninstalling deletes cloud data.
