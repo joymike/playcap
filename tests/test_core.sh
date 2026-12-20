@@ -297,6 +297,15 @@ expect_no_charge() {
     "$([ "$(get_state used)" = "$before" ] &&
        tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "charged_sec=0 rule=$2 ended=none$"; echo $?)"
 }
+expect_no_sample() {
+  local before before_log
+  before=$(get_state used)
+  before_log=$(cksum < "$PLAYCAP_DIR/play.log")
+  bash "$MON"
+  check "$1 (no charge; no tick)" \
+    "$([ "$(get_state used)" = "$before" ] &&
+       [ "$(cksum < "$PLAYCAP_DIR/play.log")" = "$before_log" ]; echo $?)"
+}
 TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
 expect_no_charge "120 seconds of idle input with a configured 90-second threshold" input-idle
 TEST_HID_IDLE_NS=90000000001
@@ -308,10 +317,15 @@ TEST_SESSION="$RB_PID|unknown|no|no|Roblox"
 expect_no_charge "no visible game window" no-visible-window
 TEST_SESSION="$RB_PID|unknown|yes|no|Roblox"
 TEST_LOCK=Yes
-expect_no_charge "screen locked" screen-locked
+expect_no_sample "IORegistry reports screen locked"
 TEST_LOCK=No
+TEST_SESSION="$RB_PID|yes|yes|no|Roblox"
+expect_no_sample "window session reports screen locked"
+TEST_SESSION="$RB_PID|unknown|yes|no|loginwindow"
+expect_no_sample "loginwindow in front without a lock signal"
 TEST_SESSION="$RB_PID|unknown|yes|yes|Roblox"
-expect_no_charge "screensaver active" screensaver
+expect_no_sample "screensaver active"
+TEST_SESSION=off-console expect_no_sample "window session is no longer on the console"
 before=$(get_state used)
 before_log=$(cksum < "$PLAYCAP_DIR/play.log")
 TEST_CONSOLE_UID=$(( $(id -u) + 1 )) TEST_SESSION="$$|unknown|yes|no|Admin Browser" bash "$MON"
@@ -495,6 +509,12 @@ write_config
 TEST_CONSOLE_UID=$(( $(id -u) + 1 )) TEST_SESSION="$$|unknown|yes|no|Admin Browser" background_tick 20 00
 sync_remote
 check "paired Mac with a different console user creates or uploads no sample" \
+  "$([ ! -e "$PLAYCAP_DIR/play.log" ] && [ ! -e "$MOCK_CURL/pushes" ]; echo $?)"
+TEST_LOCK=Yes TEST_SESSION="$$|unknown|yes|no|Finder" background_tick 20 00
+TEST_SESSION="$$|unknown|yes|no|loginwindow" background_tick 20 00
+TEST_SESSION="$$|unknown|yes|yes|ScreenSaverEngine" background_tick 20 00
+sync_remote
+check "paired Mac without a running game creates or uploads no lock, loginwindow or screensaver samples" \
   "$([ ! -e "$PLAYCAP_DIR/play.log" ] && [ ! -e "$MOCK_CURL/pushes" ]; echo $?)"
 TEST_SESSION="$$|unknown|yes|no|Finder" background_tick 20 00
 printf 'date=%s\nused=99999\nbonus=60\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
