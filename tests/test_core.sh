@@ -656,6 +656,21 @@ stop_all
 rmdir "$PLAYCAP_DIR/usage.log"
 mv "$WORK/history" "$PLAYCAP_DIR/usage.log"
 
+printf 'date=%s\nused=900\nbonus=0\nwarned=2\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+set_command 13 "$(date +%F)" reset_today 0
+sync_remote
+: > "$MOCK_CURL/pushes"
+TEST_LOCK=Yes background_tick 20 00
+TEST_LOCK=Yes background_tick 20 01
+sync_remote
+check "a remote reset while locked uploads only the zero-usage reset tick" \
+  "$([ "$(get_state used)" = 0 ] && /usr/bin/perl -MJSON::PP -ne '
+    my $rows = decode_json($_)->{rows};
+    die unless @$rows == 1 && $rows->[0]{rule} eq "reset-today" &&
+      $rows->[0]{used_sec} == 0 && $rows->[0]{charged_sec} == 0;
+    END { die unless $. == 1 }
+  ' "$MOCK_CURL/pushes"; echo $?)"
+
 echo "=== Device version reporting ==="
 mkdir "$WORK/libexec"
 cp "$REPO/scripts/remote_sync.pl" "$WORK/libexec/remote_sync.pl"
