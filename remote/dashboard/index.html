@@ -55,6 +55,8 @@
   #more{margin-top:10px;width:100%} .notice{margin-top:8px;font-size:13px;color:var(--muted)}
   #error:not(:empty){padding:9px 12px;background:#fce7db;border-radius:10px;color:#862f16;margin-bottom:10px}
   form label{display:grid;gap:4px;margin:12px 0} form button{width:100%}
+  .limit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .limit-fields input{width:100%;font-variant-numeric:tabular-nums}
   .link-button{margin-top:4px;background:none;border:0;color:var(--accent);text-decoration:underline}
   #device-row{margin-bottom:10px} #device{max-width:65%}
   #timeline-head{flex-wrap:wrap} #day{font-size:13px}
@@ -69,7 +71,7 @@
   <p id="error" role="alert"></p>
   <section id="login" class="card" hidden>
     <h1>Parent sign-in</h1>
-    <p class="sub">Sign in with your parent account to see activity and manage today’s limits.</p>
+    <p class="sub">Sign in with your parent account to see activity and manage daily limits.</p>
     <form id="signin">
       <label>Email <input id="email" type="email" autocomplete="username" required></label>
       <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
@@ -102,6 +104,18 @@
       <progress id="progress" aria-label="Share of daily cap used" value="0" max="1"></progress>
       <p id="last" class="sub">Waiting for the first report.</p>
       <p id="installed-version" class="sub" hidden></p>
+    </section>
+    <section class="card" aria-labelledby="default-limits-title">
+      <h2 id="default-limits-title">Default daily limits</h2>
+      <p class="sub">Set the daily cap in minutes. These limits don’t reset at midnight.</p>
+      <form id="default-limits">
+        <div class="limit-fields">
+          <label>Weekday <input id="weekday-limit" type="number" inputmode="numeric" min="0" max="1440" step="1" required disabled></label>
+          <label>Weekend <input id="weekend-limit" type="number" inputmode="numeric" min="0" max="1440" step="1" required disabled></label>
+        </div>
+        <button id="save-limits" class="primary" disabled>Save limits</button>
+      </form>
+      <p id="limits-note" class="notice" role="status"></p>
     </section>
     <section class="card" aria-labelledby="controls">
       <h2 id="controls">Parent controls</h2>
@@ -180,6 +194,7 @@
   const pageSize = 80;
   let api, deviceId, current, updateStatus, day, records = [], loading = false, sending = false, generation = 0, overview = 0;
   let needsPassword = false;
+  let limitsDirty = false, limitsSaving = false, limitsNote = '';
   const demoDay = '2026-10-22';
   const demoUpdateStatus = {installed_version:4,last_update_check:demoDay+'T19:05:00Z',
     settings:{enabled:true,weekday_limit_min:60,weekend_limit_min:90,allowed_start:'07:00',allowed_end:'21:00',
@@ -238,6 +253,7 @@
         new Date(checked).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}) + ' (your time)';
     }
     renderSettings(updateStatus?.settings);
+    renderLimits();
     setControls();
   }
   function renderSettings(settings) {
@@ -246,16 +262,33 @@
       list.textContent = deviceId ? 'Not reported yet (older PlayCap or Mac offline).' : 'No Mac selected.';
       return;
     }
-    const minutes = value => value == null ? 'Unknown' : value + ' min';
     list.replaceChildren(
       item('p', 'Limits: ' + (settings.enabled ? 'On' : 'Off')),
-      item('p', 'Weekday daily limit: ' + minutes(settings.weekday_limit_min)),
-      item('p', 'Weekend daily limit: ' + minutes(settings.weekend_limit_min)),
       item('p', 'Allowed hours (Mac local time): ' + settings.allowed_start + '–' + settings.allowed_end),
       item('p', 'Monitored apps: ' + (settings.targets || 'None')),
       item('p', 'Monitored account: ' + (settings.target_user || 'Not set')),
       item('p', 'Input-idle threshold: ' + duration(settings.input_idle_sec))
     );
+  }
+  function renderLimits() {
+    const pending = updateStatus?.pending_default_limits;
+    const limits = pending ?? updateStatus?.settings;
+    const disabled = !updateStatus || limitsSaving;
+    const weekday = byId('weekday-limit'), weekend = byId('weekend-limit');
+    if (!limitsDirty) {
+      weekday.value = limits?.weekday_limit_min ?? '';
+      weekend.value = limits?.weekend_limit_min ?? '';
+    }
+    weekday.disabled = weekend.disabled = disabled;
+    byId('save-limits').disabled = disabled || !limitsDirty;
+    const note = limitsSaving ? 'Saving…' : limitsNote ||
+      (pending ? 'Saved. Waiting for the Mac to apply these limits.' : '');
+    if (byId('limits-note').textContent !== note) byId('limits-note').textContent = note;
+  }
+  function updateDemoStatus() {
+    if (demoBase.status !== 'curfew' && demoBase.status !== 'disabled') {
+      demoBase.status = demoBase.limit_off ? 'limit-off' : demoBase.limit_sec <= demoBase.used_sec ? 'blocked' : 'idle';
+    }
   }
   function renderDays(days) {
     if (!days.some(row => row.local_day === day)) day = days[0]?.local_day;
@@ -379,7 +412,8 @@
           .order('sampled_at',{ascending:false}).order('local_day',{ascending:false}).limit(14),
         api.from('commands').select('local_day,action,minutes,result,created_at,acked_at').eq('device_id',deviceId)
           .order('sequence',{ascending:false}).limit(5),
-        api.from('devices').select('installed_version,last_update_check,settings').eq('id',deviceId).maybeSingle()
+        api.from('devices').select('installed_version,last_update_check,settings,pending_default_limits')
+          .eq('id',deviceId).maybeSingle()
       ])).map(data);
       if (version !== overview) return;
       const prevDay = day;
@@ -423,6 +457,8 @@
   byId('device').onchange = async event => {
     deviceId = event.target.value;
     current = day = updateStatus = undefined;
+    limitsDirty = false;
+    limitsNote = '';
     records = [];
     ++generation;
     renderSummary(); renderDays([]); renderCommands([]); renderTicks(false);
@@ -441,6 +477,41 @@
     try { await loadTicks(true); } catch { setError('Could not load older samples.'); }
     finally { byId('more').disabled = false; }
   };
+  byId('default-limits').oninput = () => {
+    limitsDirty = true;
+    limitsNote = '';
+    renderLimits();
+  };
+  byId('default-limits').onsubmit = async event => {
+    event.preventDefault();
+    if (!updateStatus || limitsSaving || !limitsDirty) return;
+    const device = deviceId;
+    const values = {weekday_limit_min:byId('weekday-limit').valueAsNumber,
+      weekend_limit_min:byId('weekend-limit').valueAsNumber};
+    if (!Object.values(values).every(value => Number.isInteger(value) && value >= 0 && value <= 1440)) return;
+    limitsSaving = true;
+    renderLimits();
+    try {
+      if (demo) {
+        demoBase.limit_sec += (values.weekday_limit_min - demoUpdateStatus.settings.weekday_limit_min) * 60;
+        Object.assign(demoUpdateStatus.settings,values);
+        updateDemoStatus();
+      } else {
+        const request = data(await api.rpc('parent_set_default_limits',{device_id:device,...values}));
+        if (device === deviceId && updateStatus) updateStatus.pending_default_limits = request;
+      }
+      if (device === deviceId) {
+        limitsDirty = false;
+        limitsNote = demo ? 'Demo limits saved.' : '';
+      }
+      await refresh(true);
+    } catch {
+      if (device === deviceId) limitsNote = 'Could not save limits. Please try again.';
+    } finally {
+      limitsSaving = false;
+      renderLimits();
+    }
+  };
   buttons.forEach(button => button.onclick = async () => {
     if (sending || !canSend()) return;
     if (button.dataset.action === 'reset_today' &&
@@ -458,9 +529,7 @@
           demoRows.unshift({sampled_at:demoBase.sampled_at,utc_offset_min:demoBase.utc_offset_min,
             front_app:'unknown',idle_sec:null,charged_sec:0,rule:'reset-today',ended:'none',used_sec:0});
         } else demoBase.limit_off = row.action === 'disable_limit_today';
-        if (demoBase.status !== 'curfew' && demoBase.status !== 'disabled') {
-          demoBase.status = demoBase.limit_off ? 'limit-off' : demoBase.limit_sec <= demoBase.used_sec ? 'blocked' : 'idle';
-        }
+        updateDemoStatus();
         const now = new Date().toISOString();
         demoCommands.unshift({...row,result:'applied',created_at:now,acked_at:now});
         demoCommands.splice(5);

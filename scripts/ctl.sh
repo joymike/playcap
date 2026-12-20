@@ -227,7 +227,7 @@ case "$cmd" in
         echo "Remote sync configured. Check the dashboard when the monitored user is active on the Mac." ;;
       off)
         rm -f "$APP_DIR/remote.conf" || exit 1
-        echo "Remote sync is off. Previously applied changes still reset at midnight." ;;
+        echo "Remote sync is off. Saved defaults remain; today's changes still reset at midnight." ;;
       *) usage; exit 1 ;;
     esac ;;
   reset-today)
