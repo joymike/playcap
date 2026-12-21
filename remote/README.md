@@ -79,6 +79,12 @@ diagnostics recorded for the current pairing are uploaded. When transferring
 a Mac to another parent, register a new device secret and rerun setup;
 pending diagnostics from the previous pairing stay on the Mac.
 
+Supabase deletes raw samples older than 30 days in a daily job at 03:17 UTC.
+Older days can still show daily usage totals, but no longer have a timeline or
+per-app breakdown. The job does not expire daily summaries. For existing
+projects, apply the [tick retention migration](migrations/005_tick_retention.sql)
+in the Supabase SQL Editor to enable this job.
+
 Extra time, pausing or restoring the daily cap, and **Reset today** apply only on the
 Mac's local day shown on the request. Dashboard controls become available
 after the first sample for that day. Requests take effect when the Mac
