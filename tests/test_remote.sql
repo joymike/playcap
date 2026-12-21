@@ -1,4 +1,5 @@
 -- psql -X -d <empty disposable database> -f tests/test_remote.sql
+-- Install pg_cron, preload it, and set cron.database_name to the test database.
 \set ON_ERROR_STOP on
 create role anon nologin;
 create role authenticated nologin;
@@ -18,6 +19,8 @@ grant usage on schema auth to authenticated;
 \ir ../remote/migrations/003_device_settings.sql
 \ir ../remote/migrations/004_default_limits.sql
 \ir ../remote/migrations/004_default_limits.sql
+\ir ../remote/migrations/005_tick_retention.sql
+\ir ../remote/migrations/005_tick_retention.sql
 begin;
 insert into auth.users values
   ('00000000-0000-0000-0000-000000000001'),
@@ -224,5 +227,43 @@ begin
   exception when insufficient_privilege then null; end;
 end;
 $$;
+reset role;
+insert into public.device_ticks
+  (device_id, source_id, sampled_at, local_day, utc_offset_min, front_app,
+   charged_sec, rule, ended, used_sec, limit_sec, limit_off, status)
+select '00000000-0000-0000-0000-000000000102', source_id, now() - age,
+  (now() - age)::date, 0, 'Roblox', 0, 'recent-input', 'none', 0, 3600, false, 'idle'
+from (values ('2-1-1', interval '30 days 1 second'), ('2-1-2', interval '30 days'),
+  ('2-1-3', interval '29 days')) as ticks(source_id, age);
+
+do $$
+declare
+  expired bigint;
+  deleted bigint;
+  summaries jsonb;
+begin
+  if (select count(*) from cron.job where jobname = 'playcap-prune-device-ticks') <> 1
+    or not exists (select from cron.job where jobname = 'playcap-prune-device-ticks'
+      and active and schedule = '17 3 * * *' and command = 'select public.prune_device_ticks();')
+    then raise exception 'tick retention job missing, incorrect, or duplicated'; end if;
+  if has_function_privilege('anon', 'public.prune_device_ticks(interval)', 'execute')
+    or has_function_privilege('authenticated', 'public.prune_device_ticks(interval)', 'execute')
+    then raise exception 'client can execute tick retention'; end if;
+  select count(*) into expired from public.device_ticks where sampled_at < now() - interval '30 days';
+  select jsonb_agg(s order by device_id, local_day) into summaries from public.daily_summaries s;
+  deleted := public.prune_device_ticks();
+  if deleted <> expired
+    or exists (select from public.device_ticks where sampled_at < now() - interval '30 days')
+    then raise exception 'expired ticks were not pruned'; end if;
+  if (select count(*) from public.device_ticks
+      where device_id = '00000000-0000-0000-0000-000000000102'
+        and source_id in ('2-1-2', '2-1-3')) <> 2
+    then raise exception 'tick retention removed unexpired ticks'; end if;
+  if (select jsonb_agg(s order by device_id, local_day) from public.daily_summaries s)
+      is distinct from summaries
+    then raise exception 'tick retention changed daily summaries'; end if;
+end;
+$$;
 rollback;
 \echo PASS: Supabase schema, tick replay, parent RLS, device RPC isolation, timezone rollback, reset authorization and update status
+\echo PASS: scheduled, idempotent tick retention preserves recent ticks and daily summaries
