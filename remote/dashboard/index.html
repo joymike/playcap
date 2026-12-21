@@ -46,7 +46,8 @@
   .app-summary li > span:first-child{overflow-wrap:anywhere}
   .app-summary small{display:block}
   .app-summary li > strong{flex-shrink:0;font-variant-numeric:tabular-nums}
-  #timeline-title{margin-top:14px}
+  #sessions-title,#timeline-title{margin-top:14px}
+  #gaming-sessions small{margin-top:2px;overflow-wrap:anywhere}
   .timeline li{display:grid;grid-template-columns:66px minmax(0,1fr) auto;gap:8px;align-items:start}
   .timeline li.empty{display:block}
   .timeline time{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);padding-top:2px}
@@ -144,6 +145,11 @@
       <ul id="app-summary" class="app-summary" aria-labelledby="app-summary-title">
         <li class="empty">No apps recorded for this day.</li>
       </ul>
+      <h3 id="sessions-title">Gaming sessions</h3>
+      <p class="sub">Breaks under 10 minutes are included in the session window, but don’t count as charged time.</p>
+      <ul id="gaming-sessions" class="app-summary" aria-labelledby="sessions-title">
+        <li class="empty">No gaming sessions recorded for this day.</li>
+      </ul>
       <h3 id="timeline-title">Activity timeline</h3>
       <p class="sub">One sample about every 30 seconds while the Mac is awake and the monitored account is active, even if no game is running.</p>
       <ul id="ticks" class="timeline" aria-labelledby="timeline-title"></ul>
@@ -184,7 +190,7 @@
   const actions = {disable_limit_today:'Pause daily cap', restore_limit:'Restore daily cap', reset_today:'Reset today'};
   const duration = seconds => seconds < 60 ? seconds + 's' :
     Math.floor(seconds / 60) + 'm' + (seconds % 60 ? ' ' + seconds % 60 + 's' : '');
-  const clock = (date, offset) => new Date(Date.parse(date) + offset * 60000).toISOString().slice(11,19);
+  const clock = (time, offset) => new Date(time + offset * 60000).toISOString().slice(11,19);
   function item(tag, value, className) {
     const el = document.createElement(tag);
     el.textContent = value;
@@ -203,19 +209,20 @@
     used_sec:3600, limit_sec:3600, limit_off:false, status:'blocked'};
   const demoDays = [demoBase, {...demoBase, local_day:'2026-10-21', used_sec:2820},
     {...demoBase, local_day:'2026-10-20', used_sec:1980}];
-  const demoRows = [
-    ['12:42:30','Roblox',12,30,'recent-input','daily-limit',3600],
-    ['12:42:00','Safari',17,0,'not-frontmost','none',3570],
-    ['12:41:30','Roblox',158,0,'input-idle','none',3570],
-    ['12:41:00','Roblox',128,0,'input-idle','none',3570],
-    ['12:40:30','Roblox',98,30,'recent-input','none',3570],
-    ['12:40:00','Finder',68,0,'not-running','none',3540],
-    ['12:39:30','loginwindow',null,0,'screen-locked','none',3540]
-  ].map(([time,front_app,idle_sec,charged_sec,rule,ended,used_sec]) =>
-    ({sampled_at:demoDay+'T'+time+'-07:00',utc_offset_min:-420,front_app,idle_sec,charged_sec,rule,ended,used_sec}));
+  let demoUsed = 2100;
+  const demoRows = Array.from({length:60},(_,index) => {
+    const onBreak = index >= 43 && index < 53;
+    const charged_sec = onBreak ? 0 : 30;
+    return {
+      sampled_at:new Date(Date.parse(demoBase.sampled_at) - (59 - index) * 30000).toISOString(),
+      utc_offset_min:demoBase.utc_offset_min,front_app:onBreak ? 'Google Chrome' : 'Roblox',
+      idle_sec:12,charged_sec,rule:onBreak ? 'not-frontmost' : 'recent-input',
+      ended:index === 59 ? 'daily-limit' : 'none',used_sec:demoUsed += charged_sec
+    };
+  }).reverse();
   const demoCommands = [{action:'bonus_minutes',minutes:15,local_day:demoDay,result:'applied',
     created_at:demoDay+'T19:29:00Z',acked_at:demoDay+'T19:30:00Z'}];
-  let appSummaryGeneration = 0, appSummaryReport;
+  let daySummaryGeneration = 0, daySummaryReport;
 
   function setError(message = '') { byId('error').textContent = message; }
   function data(result) {
@@ -243,7 +250,7 @@
     byId('progress').hidden = !current || uncapped;
     byId('progress').value = current ? Math.min(1,current.used_sec / Math.max(1,current.limit_sec)) : 0;
     byId('last').textContent = current
-      ? (stale ? 'Last known · ' : 'Last report · ') + current.local_day + ' ' + clock(current.sampled_at,current.utc_offset_min)
+      ? (stale ? 'Last known · ' : 'Last report · ') + current.local_day + ' ' + clock(Date.parse(current.sampled_at),current.utc_offset_min)
       : 'Waiting for the first report.';
     const installed = byId('installed-version');
     installed.hidden = !updateStatus;
@@ -333,7 +340,7 @@
         item('small',(ruleNames[row.rule] || row.rule) + ' · ' +
           (row.idle_sec == null ? 'input age unknown' : 'input ' + duration(row.idle_sec) + ' ago')));
       if (endNames[row.ended]) detail.append(item('span',endNames[row.ended],'ended'));
-      line.append(item('time',clock(row.sampled_at,row.utc_offset_min)),detail,
+      line.append(item('time',clock(Date.parse(row.sampled_at),row.utc_offset_min)),detail,
         item('span',row.charged_sec ? '+' + duration(row.charged_sec) : 'Not charged',
           'pill ' + (row.charged_sec ? 'good' : '')));
       return line;
@@ -361,19 +368,55 @@
     }));
     if (!apps.size) list.append(item('li',message,'empty'));
   }
-  async function loadAppSummary(clear = false) {
-    const version = ++appSummaryGeneration;
+  function gamingSessions(newestFirst) {
+    const sessions = [];
+    let session;
+    for (let i = newestFirst.length - 1; i >= 0; i--) {
+      const row = newestFirst[i];
+      if (!row.charged_sec) continue;
+      const start = Date.parse(row.sampled_at);
+      const end = start + row.charged_sec * 1000;
+      if (!session || start - session.end >= 10 * 60000) {
+        session = {start,startOffset:row.utc_offset_min,end,endOffset:row.utc_offset_min,charges:new Map()};
+        sessions.push(session);
+      } else if (end >= session.end) {
+        session.end = end;
+        session.endOffset = row.utc_offset_min;
+      }
+      const app = row.front_app || 'unknown';
+      session.charges.set(app,(session.charges.get(app) || 0) + row.charged_sec);
+    }
+    return sessions.reverse();
+  }
+  function renderGamingSessions(sessions = [], message = 'No gaming sessions recorded for this day.') {
+    const list = byId('gaming-sessions');
+    list.replaceChildren(...sessions.map(({start,startOffset,end,endOffset,charges}) => {
+      const line = item('li','');
+      line.append(item('strong',clock(start,startOffset) + ' – ' + clock(end,endOffset)));
+      for (const [app,seconds] of [...charges].sort(([a,n],[b,m]) => m - n || a.localeCompare(b))) {
+        line.append(item('small',duration(seconds) + (app === 'unknown' ? ' charged · game unknown' : ' charged to ' + app)));
+      }
+      return line;
+    }));
+    if (!sessions.length) list.append(item('li',message,'empty'));
+  }
+  async function loadDaySummaries(clear = false) {
+    const version = ++daySummaryGeneration;
     const device = deviceId, date = day, report = current?.sampled_at;
     const apps = new Map();
+    const chargedTicks = [];
     if (clear) {
-      appSummaryReport = undefined;
+      daySummaryReport = undefined;
       renderAppSummary(apps,date ? 'Loading app summary…' : undefined);
+      renderGamingSessions([],date ? 'Loading gaming sessions…' : undefined);
     }
     const add = rows => {
-      for (const {front_app:app} of rows) {
+      for (const row of rows) {
+        const app = row.front_app;
         if (app && app !== 'unknown' && app.toLowerCase() !== 'loginwindow') {
           apps.set(app,(apps.get(app) || 0) + 1);
         }
+        if (row.charged_sec) chargedTicks.push(row);
       }
     };
     try {
@@ -383,16 +426,19 @@
         const batchSize = 500;
         let rows, before;
         do {
-          rows = data(await queryTicks(device,date,'source_id,sampled_at,front_app',batchSize,before));
-          if (version !== appSummaryGeneration) return;
+          rows = data(await queryTicks(device,date,'source_id,sampled_at,utc_offset_min,front_app,charged_sec',batchSize,before));
+          if (version !== daySummaryGeneration) return;
           add(rows);
           before = rows.at(-1);
         } while (rows.length);
       }
-      appSummaryReport = report;
+      daySummaryReport = report;
       renderAppSummary(apps);
+      renderGamingSessions(gamingSessions(chargedTicks));
     } catch {
-      if (version === appSummaryGeneration) renderAppSummary(undefined,'Could not load the app summary.');
+      if (version !== daySummaryGeneration) return;
+      renderAppSummary(undefined,'Could not load the app summary.');
+      renderGamingSessions(undefined,'Could not load gaming sessions.');
     }
   }
   async function loadTicks(older = false) {
@@ -427,8 +473,8 @@
       renderSummary();
       renderDays(days);
       renderCommands(commands);
-      if (force || day !== prevDay || (day === current?.local_day && current?.sampled_at !== appSummaryReport)) {
-        void loadAppSummary(force || day !== prevDay);
+      if (force || day !== prevDay || (day === current?.local_day && current?.sampled_at !== daySummaryReport)) {
+        void loadDaySummaries(force || day !== prevDay);
       }
       if (force || day !== prevDay || (day === current?.local_day && records.length <= pageSize && !byId('more').disabled)) await loadTicks();
     } catch {
@@ -465,14 +511,14 @@
     records = [];
     ++generation;
     renderSummary(); renderDays([]); renderCommands([]); renderTicks(false);
-    void loadAppSummary(true);
+    void loadDaySummaries(true);
     await refresh(true);
   };
   byId('day').onchange = async event => {
     day = event.target.value;
     records = [];
     renderTicks(false);
-    void loadAppSummary(true);
+    void loadDaySummaries(true);
     try { await loadTicks(); } catch { setError('Could not load samples for this day.'); }
   };
   byId('more').onclick = async () => {
