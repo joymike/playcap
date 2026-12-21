@@ -42,6 +42,20 @@ const tick = (time, front_app = 'Roblox', charged_sec = 30) => ({
 const labels = elements => elements.get('gaming-sessions').children.map(line =>
   line.children.length ? Array.from(line.children,child => child.textContent) : line.textContent);
 
+test('app breakdown bars compare samples, not charged game time, and clear on an empty day', () => {
+  const {run,elements} = dashboard();
+  run("renderAppSummary(new Map([['Google Chrome',10],['Roblox',50]]))");
+  const rows = elements.get('app-summary').children;
+  assert.deepEqual(rows.map(row => [row.children[0].children[0].textContent,
+    row.children[1].textContent,row.children[2].value,row.children[2].max]),[
+    ['Roblox','25m',50,60],['Google Chrome','5m',10,60]
+  ]);
+  assert.equal(rows[0].children[2].ariaLabel,'Roblox share of recorded app samples');
+  run('renderAppSummary()');
+  assert.equal(elements.get('app-summary').children.length,1);
+  assert.equal(elements.get('app-summary').children[0].textContent,'No apps recorded for this day.');
+});
+
 test('combines short breaks, splits at ten minutes, and reports only charged time by game', () => {
   const {context,run,elements} = dashboard();
   context.ticks = [
