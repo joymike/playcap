@@ -114,7 +114,8 @@ Everything is open source (MIT). With Command Line Tools installed:
 ```bash
 ./gui/build.sh      # builds gui/dist/PlayCap.app (no Xcode needed)
 ./package.sh        # builds dist/PlayCap-installer.zip
-bash tests/test_core.sh   # runs the test suite (no root required)
+bash tests/test_core.sh   # runs the core tests (no root required)
+node --test tests/test_dashboard.cjs  # runs the dashboard tests (Node.js 18+)
 ```
 
 Prefer not to build it yourself? **[Get the ready-made package ($9.99)](https://nabe16.gumroad.com/l/playcap)** —
