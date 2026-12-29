@@ -190,9 +190,25 @@ fi
 
 [ "$rule" != "disabled" ] && [ "$rule" != "not-configured" ] || exit 0
 
-if [ "$active" = 1 ] && [ "$reset_this_tick" = 0 ]; then
-  used=$(( used + TICK ))
-  charged_sec=$TICK
+hm_to_min() { echo $(( 10#${1%%:*} * 60 + 10#${1##*:} )); }
+
+# Curfew position decides both charging and enforcement, so compute it first.
+now_min=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
+start_min=$(hm_to_min "$allowed_start")
+end_min=$(hm_to_min "$allowed_end")
+in_curfew=0
+if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
+  in_curfew=1
+fi
+
+if [ "$active" = 1 ] && [ "$reset_this_tick" = 0 ] && [ "$in_curfew" = 0 ]; then
+  if [ "$limit_off" = 1 ]; then
+    charged_sec=$TICK
+  elif [ "$used" -lt "$limit_sec" ]; then
+    charged_sec=$(( limit_sec - used ))
+    [ "$charged_sec" -lt "$TICK" ] || charged_sec=$TICK
+  fi
+  used=$(( used + charged_sec ))
 fi
 
 msg() { # $1 = message key
@@ -236,16 +252,34 @@ notify() { # $1 = message key
 }
 
 kill_targets() {
+  # Re-collect at kill time: the tick-start snapshot misses processes the game
+  # launched since, and a fast restart may already occupy new pids.
+  local all
+  all=$(printf '%s\n%s\n' "$pids" "$(collect_pids "$uid" "$targets")" | grep . | sort -u)
   # shellcheck disable=SC2086
-  kill -9 $pids 2>/dev/null || true
+  [ -z "$all" ] || kill -9 $all 2>/dev/null || true
 }
 
-hm_to_min() { echo $(( 10#${1%%:*} * 60 + 10#${1##*:} )); }
+# Enforcement is continuous for the rest of the tick: a killed game that is
+# relaunched (by the player, a launcher or a crash restart) must die again
+# within seconds, or the cap is unenforceable. Kills are re-verified and
+# survivors logged, since a hidden kill failure is otherwise invisible.
+enforce_targets() {
+  local deadline survivors
+  enforce_killed=0
+  deadline=$(( sample_time + ${PLAYCAP_ENFORCE_SEC:-$(( TICK - 6 ))} ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 2
+    survivors=$(collect_pids "$uid" "$targets")
+    # shellcheck disable=SC2086
+    [ -z "$survivors" ] || { enforce_killed=1; kill -9 $survivors 2>/dev/null || true; }
+  done
+  survivors=$(collect_pids "$uid" "$targets")
+  if [ -n "$survivors" ]; then
+    write_play_log "event=kill-failed survivors=$(printf '%s' "$survivors" | tr '\n' ',' | sed 's/,$//')"
+  fi
+}
 
-# ---- curfew check (outside allowed window -> terminate) ----
-now_min=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
-start_min=$(hm_to_min "$allowed_start")
-end_min=$(hm_to_min "$allowed_end")
 status=idle
 if [ "$now_min" -lt "$start_min" ] || [ "$now_min" -ge "$end_min" ]; then
   status=curfew
@@ -256,18 +290,20 @@ elif [ "$used" -ge "$limit_sec" ]; then
 elif [ "$active" = 1 ]; then
   status=playing
 fi
-if [ -z "$pids" ]; then
-  save_state
-  exit 0
-fi
 if [ "$status" = curfew ]; then
   ended=curfew
-  if [ "$console_user_active" = 1 ]; then
+  if [ -n "$pids" ] && [ "$console_user_active" = 1 ]; then
     write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
   fi
   kill_targets
   save_state
-  notify curfew
+  # Alert only when a game was actually around; an idle machine must not
+  # collect a notification on every curfew tick.
+  [ -z "$pids" ] || notify curfew
+  enforce_targets
+  # A game launched mid-tick into an idle tick is killed silently unless
+  # the player is told which rule stopped it.
+  if [ -z "$pids" ] && [ "$enforce_killed" = 1 ]; then notify curfew; fi
   exit 0
 fi
 
@@ -276,7 +312,14 @@ notice=""
 if [ "$status" = blocked ]; then
   ended=daily-limit
   kill_targets
-  notice=timeup
+  save_state
+  [ -z "$pids" ] || notify timeup
+  enforce_targets
+  if [ -z "$pids" ] && [ "$enforce_killed" = 1 ]; then notify timeup; fi
+  exit 0
+elif [ -z "$pids" ]; then
+  save_state
+  exit 0
 else
   remain_curfew=$(( (end_min - now_min) * 60 ))
   if [ "$limit_off" = 1 ] || [ "$active" = 0 ] || [ "$remain_curfew" -lt "$remain" ]; then

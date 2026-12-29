@@ -10,6 +10,8 @@ trap 'pkill -9 -U "$(id -u)" -i fakegame 2>/dev/null; kill -9 ${FAKE_PIDS:-} 2>/
 
 export PLAYCAP_DIR="$WORK/data"
 export PLAYCAP_TICK=30
+# Keep the post-kill enforcement watch short so enforcement tests stay fast.
+export PLAYCAP_ENFORCE_SEC=5
 
 # Keep the original CPU-path tests independent of this Mac's console state.
 export TEST_CONSOLE_UID TEST_HID_IDLE_NS="" TEST_LOCK="" TEST_SESSION="" TEST_BONUS_CTL=""
@@ -144,9 +146,39 @@ kill -0 "$RB_PID" 2>/dev/null
 check "killed outside curfew window" "$([ "$?" != "0" ]; echo $?)"
 grep -q 'event=play-ended reason=curfew allowed=00:00-00:01$' "$PLAYCAP_DIR/play.log"
 check "curfew enforcement is logged separately" "$?"
-tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=30 rule=cpu-fallback ended=curfew$"
-check "curfew tick records both the charge and the reason play ended" "$?"
+tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q "event=tick matched=RobloxPlayer:$RB_PID .*charged_sec=0 rule=cpu-fallback ended=curfew$"
+check "curfew tick ends play without charging" "$?"
+check "curfew tick leaves usage untouched" "$([ "$(get_state used)" = "0" ]; echo $?)"
 stop_all
+
+echo "=== Test 5b: usage never charges past the daily cap ==="
+rm -f "$PLAYCAP_DIR/state"
+write_config
+start_active RobloxPlayer; RB_PID=$LAST_PID
+bash "$MON"
+sed -i '' 's/^used=.*/used=7190/' "$PLAYCAP_DIR/state"
+bash "$MON"
+check "final tick before the cap clamps to the remaining 10 seconds" \
+  "$([ "$(get_state used)" = "7200" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=10 .*ended=daily-limit$'; echo $?)"
+start_active RobloxPlayer
+bash "$MON"
+check "play at or over the cap is never charged again" \
+  "$([ "$(get_state used)" = "7200" ] &&
+     tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'charged_sec=0 .*ended=daily-limit$'; echo $?)"
+stop_all
+
+echo "=== Test 5c: a game relaunched mid-tick dies inside the enforcement window ==="
+rm -f "$PLAYCAP_DIR/state"
+write_config
+printf 'date=%s\nused=99999\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+( sleep 2; "$WORK/idle/RobloxPlayer" & echo $! > "$WORK/relaunched.pid" ) &
+PLAYCAP_ENFORCE_SEC=8 bash "$MON"
+kill -0 "$(cat "$WORK/relaunched.pid")" 2>/dev/null
+check "relaunch during enforcement is killed" "$([ "$?" != "0" ]; echo $?)"
+grep -q 'event=kill-failed' "$PLAYCAP_DIR/play.log"
+check "no enforcement failure is logged when nothing survives" "$([ "$?" != "0" ]; echo $?)"
+wait 2>/dev/null; stop_all
 
 echo "=== Test 6: daily reset + history log ==="
 write_config
@@ -343,7 +375,7 @@ printf '%s\n' '#!/bin/bash' \
   > "$WORK/bin/launchctl"
 chmod +x "$WORK/bin/launchctl"
 write_config
-printf 'date=%s\nused=7200\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+printf 'date=%s\nused=7170\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
 start_active RobloxPlayer; RB_PID=$LAST_PID
 SECONDS=0
 (
@@ -356,7 +388,7 @@ check "hanging child-session diagnostic returns before the command's own sleep (
   "$([ -e "$PLAYCAP_DIR/probe-ran" ] && [ "$elapsed" -lt 8 ]; echo $?)"
 check "timed-out session is unknown; CPU fallback charges the tick and enforces the limit" \
   "$(! kill -0 "$RB_PID" 2>/dev/null &&
-     [ "$(get_state used)" = "7230" ] &&
+     [ "$(get_state used)" = "7200" ] &&
      tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu-fallback ended=daily-limit$'; echo $?)"
 stop_all
 rm -f "$WORK/bin/launchctl"
