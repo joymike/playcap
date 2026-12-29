@@ -375,7 +375,7 @@ printf '%s\n' '#!/bin/bash' \
   > "$WORK/bin/launchctl"
 chmod +x "$WORK/bin/launchctl"
 write_config
-printf 'date=%s\nused=7200\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
+printf 'date=%s\nused=7170\nbonus=0\nwarned=0\n' "$(date +%F)" > "$PLAYCAP_DIR/state"
 start_active RobloxPlayer; RB_PID=$LAST_PID
 SECONDS=0
 (
@@ -388,7 +388,7 @@ check "hanging child-session diagnostic returns before the command's own sleep (
   "$([ -e "$PLAYCAP_DIR/probe-ran" ] && [ "$elapsed" -lt 8 ]; echo $?)"
 check "timed-out session is unknown; CPU fallback charges the tick and enforces the limit" \
   "$(! kill -0 "$RB_PID" 2>/dev/null &&
-     [ "$(get_state used)" = "7230" ] &&
+     [ "$(get_state used)" = "7200" ] &&
      tail -n 1 "$PLAYCAP_DIR/play.log" | grep -q 'front_app=unknown .*charged_sec=30 rule=cpu-fallback ended=daily-limit$'; echo $?)"
 stop_all
 rm -f "$WORK/bin/launchctl"
