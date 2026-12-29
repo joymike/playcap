@@ -267,7 +267,6 @@ kill_targets() {
 enforce_targets() {
   local deadline survivors
   deadline=$(( sample_time + ${PLAYCAP_ENFORCE_SEC:-$(( TICK - 6 ))} ))
-  kill_targets
   while [ "$(date +%s)" -lt "$deadline" ]; do
     sleep 2
     survivors=$(collect_pids "$uid" "$targets")
@@ -295,8 +294,11 @@ if [ "$status" = curfew ]; then
   if [ -n "$pids" ] && [ "$console_user_active" = 1 ]; then
     write_play_log "event=play-ended reason=curfew allowed=$allowed_start-$allowed_end"
   fi
+  kill_targets
   save_state
-  notify curfew
+  # Alert only when a game was actually around; an idle machine must not
+  # collect a notification on every curfew tick.
+  [ -z "$pids" ] || notify curfew
   enforce_targets
   exit 0
 fi
@@ -305,8 +307,9 @@ remain=$(( limit_sec - used ))
 notice=""
 if [ "$status" = blocked ]; then
   ended=daily-limit
+  kill_targets
   save_state
-  notify timeup
+  [ -z "$pids" ] || notify timeup
   enforce_targets
   exit 0
 elif [ -z "$pids" ]; then
