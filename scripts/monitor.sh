@@ -266,12 +266,13 @@ kill_targets() {
 # survivors logged, since a hidden kill failure is otherwise invisible.
 enforce_targets() {
   local deadline survivors
+  enforce_killed=0
   deadline=$(( sample_time + ${PLAYCAP_ENFORCE_SEC:-$(( TICK - 6 ))} ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
     sleep 2
     survivors=$(collect_pids "$uid" "$targets")
     # shellcheck disable=SC2086
-    [ -z "$survivors" ] || kill -9 $survivors 2>/dev/null || true
+    [ -z "$survivors" ] || { enforce_killed=1; kill -9 $survivors 2>/dev/null || true; }
   done
   survivors=$(collect_pids "$uid" "$targets")
   if [ -n "$survivors" ]; then
@@ -300,6 +301,9 @@ if [ "$status" = curfew ]; then
   # collect a notification on every curfew tick.
   [ -z "$pids" ] || notify curfew
   enforce_targets
+  # A game launched mid-tick into an idle tick is killed silently unless
+  # the player is told which rule stopped it.
+  if [ -z "$pids" ] && [ "$enforce_killed" = 1 ]; then notify curfew; fi
   exit 0
 fi
 
@@ -311,6 +315,7 @@ if [ "$status" = blocked ]; then
   save_state
   [ -z "$pids" ] || notify timeup
   enforce_targets
+  if [ -z "$pids" ] && [ "$enforce_killed" = 1 ]; then notify timeup; fi
   exit 0
 elif [ -z "$pids" ]; then
   save_state
